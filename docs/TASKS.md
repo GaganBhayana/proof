@@ -54,7 +54,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for defaults, partial overrides, invalid values and that autoClose without confirm is rejected.
 
 ### PR-008 Issue-to-diff match (lexical)
-- Status: review (PR #8)
+- Status: done (PR #8)
 - Size: M
 - Depends on: PR-002, PR-003
 - Goal: `src/checks/match.ts` scores how well the diff relates to the linked issue without a model: identifiers and file paths mentioned in the issue versus touched files and changed identifiers, TF-IDF-style overlap, returning 0–1 with the matched terms as evidence.
