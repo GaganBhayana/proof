@@ -97,6 +97,20 @@ test('snake_case in the issue matches camelCase in the code, and plurals match s
   assert.ok(names(match.matched).includes('retry'));
 });
 
+test('camelCase in the issue matches snake_case in the code', () => {
+  const issue = makeIssue({ title: 'retryLimit is ignored', body: 'Setting `retryLimit` has no effect.' });
+  const file = makeFile('app/client.py', { patch: '@@ -1 +1 @@\n+    if attempt > self.retry_limit:' });
+  const match = matchIssue(issue, [file]);
+  assert.ok(names(match.matched).includes('retrylimit'), JSON.stringify(match.unmatched));
+  assert.equal(match.matched.find((t) => t.term === 'retrylimit')?.file, 'app/client.py');
+});
+
+test('paths are found with trailing dots, trailing slashes and inside longer text', () => {
+  const terms = names(issueTerms('See src/config.ts. Also lib/util/ and (docs/setup.md), not and/or.'));
+  for (const path of ['src/config.ts', 'lib/util', 'docs/setup.md']) assert.ok(terms.includes(path), path);
+  assert.equal(terms.includes('and/or'), false);
+});
+
 test('only changed lines count, not context lines', () => {
   const issue = makeIssue({ title: 'readFileSync blocks', body: 'Avoid `readFileSync` here.' });
   // logicChange has readFileSync only on a context line.
@@ -151,4 +165,22 @@ test('hostile input stays bounded and fast', () => {
   assert.ok(performance.now() - start < 2_000, 'finishes quickly');
   assert.ok(match.score >= 0 && match.score <= 1);
   assert.ok(match.matched.every((t) => t.term.length <= 100));
+});
+
+test('one very long line in the patch or the issue stays linear', () => {
+  // A backtracking path pattern took ~110 s on the 200k-char line and minutes on `a-a-a-…`.
+  const longLine = `@@ -1 +1 @@\n+${'a'.repeat(200_000)}`;
+  const cases: [string, string][] = [
+    ['loadConfig', longLine],
+    ['a'.repeat(20_000), '@@ -1 +1 @@\n+x'],
+    ['a-'.repeat(10_000), '@@ -1 +1 @@\n+x'],
+    ['a.'.repeat(10_000), `@@ -1 +1 @@\n+${'a.'.repeat(100_000)}`],
+  ];
+  for (const [body, patch] of cases) {
+    const start = performance.now();
+    const match = matchIssue(makeIssue({ body }), [makeFile('src/a.ts', { patch })]);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 500, `took ${Math.round(elapsed)} ms for body ${body.slice(0, 8)}…`);
+    assert.ok(match.score >= 0 && match.score <= 1);
+  }
 });

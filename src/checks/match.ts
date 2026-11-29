@@ -58,7 +58,14 @@ const MAX_TERM_LENGTH = 100;
 
 const SOURCE_EXTENSIONS =
   'ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|kts|scala|rb|php|c|h|cc|cpp|hpp|cs|swift|m|mm|sh|bash|ps1|lua|dart|ex|exs|erl|clj|vue|svelte|css|scss|sass|less|html|json|jsonc|ya?ml|toml|ini|cfg|conf|xml|gradle|proto|sql|md|mdx|rst|txt|lock';
-const PATH_TOKEN = new RegExp(String.raw`(?:[\w.-]+/)+[\w.-]+|[\w-][\w.-]*\.(?:${SOURCE_EXTENSIONS})\b`, 'gi');
+/**
+ * Runs of characters a path can contain. Each character is visited once, so this
+ * stays linear on hostile input; {@link asPathToken} then decides if a run is a path.
+ */
+const PATH_RUN = /[\w./-]+/g;
+const SOURCE_FILE = new RegExp(String.raw`^[\w-][\w.-]*\.(?:${SOURCE_EXTENSIONS})$`, 'i');
+/** Runs longer than this are never paths, which also bounds the per-run checks. */
+const MAX_PATH_RUN = 300;
 const GITHUB_FILE_URL = /https?:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:blob|tree)\/[^/\s]+\/([^\s#?)>\]]+)/gi;
 const URL = /\b(?:https?|ftp):\/\/\S+/gi;
 const INLINE_CODE = /`([^`\n]{1,200})`/g;
@@ -155,7 +162,9 @@ export function issueTerms(text: string): MatchTerm[] {
 
   let rest = text.slice(0, MAX_ISSUE_CHARS).replace(HTML_COMMENT, ' ');
   rest = rest.replace(GITHUB_FILE_URL, (_url, path: string) => ` ${path} `).replace(URL, ' ');
-  rest = rest.replace(PATH_TOKEN, (path) => {
+  rest = rest.replace(PATH_RUN, (run) => {
+    const path = asPathToken(run);
+    if (path === undefined) return run;
     const normal = normalizePath(path);
     if (looksLikePath(normal)) add(normal, 'path');
     return ' ';
@@ -195,6 +204,9 @@ function indexDiff(files: readonly PrFile[]): DiffIndex {
     const lower = token.toLowerCase();
     if (lower.length > MAX_TERM_LENGTH) return;
     if (!tokens.has(lower)) tokens.set(lower, file);
+    // `retry_limit` in the code is also found as `retrylimit`, so `retryLimit` in the issue matches it.
+    const squashed = squash(lower);
+    if (squashed !== lower && !tokens.has(squashed)) tokens.set(squashed, file);
     for (const part of splitIdentifier(token)) if (!words.has(part)) words.set(part, file);
   };
   let budget = MAX_PATCH_CHARS;
@@ -208,8 +220,10 @@ function indexDiff(files: readonly PrFile[]): DiffIndex {
     budget -= patch.length;
     for (const line of patchLines(patch)) {
       for (const token of line.text.match(IDENTIFIER) ?? []) addToken(token, file.path);
-      for (const token of line.text.match(PATH_TOKEN) ?? []) {
-        const normal = normalizePath(token).toLowerCase();
+      for (const run of line.text.match(PATH_RUN) ?? []) {
+        const path = asPathToken(run);
+        if (path === undefined) continue;
+        const normal = normalizePath(path).toLowerCase();
         if (!linePaths.has(normal)) linePaths.set(normal, file.path);
       }
     }
@@ -225,7 +239,7 @@ function findInDiff(term: MatchTerm, diff: DiffIndex): string | undefined {
     return undefined;
   }
   if (term.kind === 'word') return diff.words.get(term.term);
-  const exact = diff.tokens.get(term.term);
+  const exact = diff.tokens.get(term.term) ?? diff.tokens.get(squash(term.term));
   if (exact !== undefined) return exact;
   // `load_config` in the issue still matches `loadConfig` in the code: every part must be there.
   const parts = splitIdentifier(term.term);
@@ -239,6 +253,23 @@ function samePath(a: string, b: string): boolean {
   const la = a.toLowerCase();
   const lb = b.toLowerCase();
   return la === lb || la.endsWith(`/${lb}`) || lb.endsWith(`/${la}`);
+}
+
+/**
+ * The path inside a {@link PATH_RUN} match, or `undefined` when the run is not
+ * path-shaped: it needs `a/b` segments or a known source file extension.
+ * Leading and trailing slashes and trailing dots are dropped first.
+ */
+function asPathToken(run: string): string | undefined {
+  if (run.length > MAX_PATH_RUN) return undefined;
+  const path = run.replace(/^\/+/, '').replace(/[/.]+$/, '');
+  if (path.includes('/')) return path.split('/').every((segment) => segment !== '') ? path : undefined;
+  return SOURCE_FILE.test(path) ? path : undefined;
+}
+
+/** Drops underscores, so snake_case and camelCase spellings of a name compare equal once lowercased. */
+function squash(identifier: string): string {
+  return identifier.replace(/_/g, '');
 }
 
 /** A file name with an extension, or a slash path whose segments are not prose like `and/or`. */
