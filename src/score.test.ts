@@ -1,0 +1,176 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { BASE_SCORE, ciState, priorityFor, scoreChecks, signalChecks, type ScoreSignals } from './score.ts';
+import { DEFAULT_POLICY, parsePolicy, type Policy } from './policy.ts';
+import type { CheckOutcome, CheckResult } from './types.ts';
+import type { TestSignals } from './checks/tests.ts';
+
+function check(id: string, points: number, passed = points >= 0): CheckResult {
+  return { id, passed, points, message: id, evidence: [] };
+}
+
+function policy(input: unknown): Policy {
+  const parsed = parsePolicy(input);
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  return parsed.policy;
+}
+
+const noTests: TestSignals = { added: [], modified: [], deleted: [], newlySkipped: [] };
+const brokenRule = (kind: string) => check(`rules.${kind}`, -5, false);
+
+describe('priorityFor', () => {
+  const cases: [number, string][] = [[100, 'review-now'], [70, 'review-now'], [69, 'needs-info'], [40, 'needs-info'], [39, 'low-evidence'], [0, 'low-evidence']];
+  for (const [score, priority] of cases) {
+    it(`${score} is ${priority}`, () => assert.equal(priorityFor(score), priority));
+  }
+  it('uses custom thresholds', () => {
+    const thresholds = { 'review-now': 90, 'needs-info': 10 };
+    assert.equal(priorityFor(89, thresholds), 'needs-info');
+    assert.equal(priorityFor(9, thresholds), 'low-evidence');
+  });
+});
+
+describe('scoreChecks', () => {
+  it('starts at 50 with no checks', () => {
+    assert.deepEqual(scoreChecks([]), { score: BASE_SCORE, priority: 'needs-info', raw: 50, breakdown: [] });
+  });
+
+  it('adds points and keeps a breakdown in input order', () => {
+    const result = scoreChecks([check('linked-issue', 10), check('ci', 10), check('tests.added', 0, false)]);
+    assert.equal(result.score, 70);
+    assert.equal(result.priority, 'review-now');
+    assert.deepEqual(result.breakdown.map((l) => [l.id, l.points]), [['linked-issue', 10], ['ci', 10], ['tests.added', 0]]);
+  });
+
+  it('rounds fractional match points and clamps to 0–100', () => {
+    assert.equal(scoreChecks([check('match', 9.5)]).score, 60);
+    assert.equal(scoreChecks([check('match', 9.4)]).score, 59);
+    const high = scoreChecks([check('ci', 40), check('linked-issue', 30)]);
+    assert.deepEqual([high.score, high.raw], [100, 120]);
+    const low = scoreChecks([check('ci', -60), check('tests.removed-or-skipped', -20)]);
+    assert.deepEqual([low.score, low.raw, low.priority], [0, -30, 'low-evidence']);
+  });
+
+  it('folds rule results into one line capped at rulesTotalMin', () => {
+    const rules = ['a', 'b', 'c', 'd', 'e'].map(brokenRule);
+    const result = scoreChecks([check('ci', 10), ...rules, check('rules.f', 0, true)]);
+    assert.deepEqual(result.breakdown, [
+      { id: 'ci', points: 10, message: 'ci' },
+      { id: 'rules', points: -20, message: 'Breaks 5 project rule(s) (capped at -20)' },
+    ]);
+    assert.equal(result.score, 40);
+  });
+
+  it('shows kept rules as a zero line and leaves an uncapped total alone', () => {
+    assert.deepEqual(scoreChecks([check('rules.a', 0, true)]).breakdown, [{ id: 'rules', points: 0, message: 'Follows the project rules' }]);
+    assert.equal(scoreChecks([brokenRule('a'), brokenRule('b')]).breakdown[0]?.message, 'Breaks 2 project rule(s)');
+  });
+
+  it('drops results of checks the policy turns off but keeps unknown ids', () => {
+    const p = policy({ checks: { ci: false, rules: false } });
+    const result = scoreChecks([check('ci', -10), brokenRule('a'), check('linked-issue', 10), check('custom.thing', 5)], p);
+    assert.deepEqual(result.breakdown.map((l) => l.id), ['linked-issue', 'custom.thing']);
+    assert.equal(result.score, 65);
+    assert.deepEqual(scoreChecks([check('reproduce', 20)]).breakdown, [], 'reproduce is off by default');
+  });
+
+  it('keeps ids that look like Object.prototype keys as unknown checks', () => {
+    const ids = ['constructor', 'toString.x', '__proto__', 'hasOwnProperty'];
+    const result = scoreChecks(ids.map((id) => check(id, 1)));
+    assert.deepEqual(result.breakdown.map((l) => l.id), ids);
+    assert.equal(result.score, 54);
+  });
+
+  it('uses custom thresholds and rule cap from the policy', () => {
+    const p = policy({ thresholds: { 'review-now': 55, 'needs-info': 45 }, weights: { rulesTotalMin: -5 } });
+    const result = scoreChecks([brokenRule('a'), brokenRule('b'), check('ci', 10)], p);
+    assert.deepEqual([result.score, result.priority], [55, 'review-now']);
+  });
+
+  it('throws for non-finite points', () => {
+    assert.throws(() => scoreChecks([check('ci', Number.NaN)]), RangeError);
+    assert.throws(() => scoreChecks([check('match', Infinity)]), RangeError);
+  });
+});
+
+describe('ciState', () => {
+  const outcomes = (...conclusions: CheckOutcome['conclusion'][]) => conclusions.map((conclusion, i) => ({ name: `c${i}`, conclusion }));
+  const cases: [CheckOutcome[], string][] = [
+    [[], 'none'],
+    [outcomes('skipped', 'neutral'), 'none'],
+    [outcomes('success', 'skipped'), 'passing'],
+    [outcomes('success', 'pending'), 'pending'],
+    [outcomes('pending', 'timed_out'), 'failing'],
+    [outcomes('success', 'cancelled'), 'failing'],
+    [outcomes('action_required'), 'failing'],
+  ];
+  for (const [checks, state] of cases) {
+    it(`${checks.map((c) => c.conclusion).join(',') || 'empty'} is ${state}`, () => assert.equal(ciState(checks), state));
+  }
+});
+
+describe('signalChecks', () => {
+  const strong: ScoreSignals = {
+    linkedIssues: [{ owner: 'acme', repo: 'widgets', number: 12, strength: 'closing' }],
+    issueMatch: 0.6,
+    tests: { ...noTests, added: [{ path: 'test/a.test.ts', change: 'added' }] },
+    churn: [],
+    ci: 'passing',
+    reproVerified: true,
+    rules: [check('rules.issue-required', 0, true)],
+  };
+
+  it('gives a strong PR the documented points and review-now', () => {
+    const checks = signalChecks(strong);
+    assert.deepEqual(
+      checks.map((c) => [c.id, c.points]),
+      [['linked-issue', 10], ['match', 9], ['tests.added', 10], ['tests.removed-or-skipped', 0], ['ci', 10], ['scope.churn', 0], ['rules.issue-required', 0]],
+    );
+    const score = scoreChecks(checks);
+    assert.deepEqual([score.score, score.priority], [89, 'review-now']);
+  });
+
+  it('scores repro only when the policy turns it on', () => {
+    const p = policy({ checks: { reproduce: true } });
+    const repro = signalChecks(strong, p).find((c) => c.id === 'reproduce');
+    assert.deepEqual([repro?.passed, repro?.points], [true, 20]);
+  });
+
+  it('penalises a weak PR and records evidence', () => {
+    const checks = signalChecks({
+      linkedIssues: [{ owner: 'acme', repo: 'widgets', number: 3, strength: 'mention' }],
+      issueMatch: 0,
+      tests: { ...noTests, deleted: [{ path: 'test/b.test.ts', change: 'deleted' }], newlySkipped: [{ file: 'test/c.test.ts', line: 4, language: 'js', marker: '.skip(', quote: 'it.skip("x")' }] },
+      churn: [{ kind: 'large-diff', message: 'Changes 2,400 lines', evidence: [{ note: 'over 1000 lines' }] }],
+      ci: 'failing',
+      rules: [brokenRule('dco-signoff')],
+    });
+    const byId = new Map(checks.map((c) => [c.id, c]));
+    assert.equal(byId.get('linked-issue')?.message, 'Only mentions an issue; no closing keyword');
+    assert.equal(byId.get('linked-issue')?.points, 0);
+    assert.equal(byId.get('tests.removed-or-skipped')?.points, -20);
+    assert.equal(byId.get('tests.removed-or-skipped')?.evidence.length, 2);
+    assert.deepEqual(byId.get('scope.churn')?.evidence, [{ note: 'over 1000 lines' }]);
+    const score = scoreChecks(checks);
+    assert.deepEqual([score.score, score.priority], [5, 'low-evidence']);
+  });
+
+  it('applies custom weights, including the rule penalty', () => {
+    const p = policy({ weights: { linkedIssue: 25, issueMatch: 0, ruleViolation: -1, ciPassing: 0 } });
+    const checks = signalChecks({ ...strong, rules: [brokenRule('changelog-entry')] }, p);
+    const byId = new Map(checks.map((c) => [c.id, c.points]));
+    assert.deepEqual([byId.get('linked-issue'), byId.get('match'), byId.get('ci'), byId.get('rules.changelog-entry')], [25, 0, 0, -1]);
+  });
+
+  it('clamps an out-of-range match and leaves out signals that were not gathered', () => {
+    assert.equal(signalChecks({ issueMatch: 3 })[0]?.points, DEFAULT_POLICY.weights.issueMatch);
+    assert.equal(signalChecks({ issueMatch: Number.NaN })[0]?.points, 0);
+    assert.deepEqual(signalChecks({}), []);
+    assert.equal(signalChecks({ ci: 'pending' })[0]?.points, 0);
+  });
+
+  it('skips disabled checks', () => {
+    const p = policy({ checks: { 'linked-issue': false, tests: false } });
+    assert.deepEqual(signalChecks(strong, p).map((c) => c.id), ['match', 'ci', 'scope.churn', 'rules.issue-required']);
+  });
+});
