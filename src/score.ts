@@ -142,7 +142,9 @@ export function scoreChecks(checks: readonly CheckResult[], policy: Policy = DEF
   let broken = 0;
   for (const check of checks) {
     if (!Number.isFinite(check.points)) throw new RangeError(`check ${check.id} has non-finite points: ${check.points}`);
-    const name = CHECK_PREFIX[check.id.split('.')[0] ?? ''];
+    const prefix = check.id.split('.')[0] ?? '';
+    // hasOwn, so an id such as `constructor` is an unknown id, not an Object.prototype key.
+    const name = Object.hasOwn(CHECK_PREFIX, prefix) ? CHECK_PREFIX[prefix] : undefined;
     if (name !== undefined && !policy.checks[name]) continue;
     if (name === 'rules') {
       if (rulesIndex < 0) rulesIndex = breakdown.push({ id: 'rules', points: 0, message: '' }) - 1;

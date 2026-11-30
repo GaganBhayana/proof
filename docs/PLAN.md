@@ -68,7 +68,7 @@ GitHub webhook ──► forge-core app server ──► queue ──► PRoof p
 
 ## Scoring model (v1, transparent)
 
-Start at 50. Add or subtract documented points: linked issue present (+10), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped (−20), CI passing (+10) or failing (−10), rules violated (−5 each, max −20), unrelated churn (−10), repro passes after and fails before (+20). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`.
+Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped (−20), CI passing (+10) or failing (−10), rules violated (−5 each, max −20), unrelated churn (−10), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`.
 
 ## Evaluation
 

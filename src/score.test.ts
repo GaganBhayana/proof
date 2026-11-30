@@ -74,6 +74,13 @@ describe('scoreChecks', () => {
     assert.deepEqual(scoreChecks([check('reproduce', 20)]).breakdown, [], 'reproduce is off by default');
   });
 
+  it('keeps ids that look like Object.prototype keys as unknown checks', () => {
+    const ids = ['constructor', 'toString.x', '__proto__', 'hasOwnProperty'];
+    const result = scoreChecks(ids.map((id) => check(id, 1)));
+    assert.deepEqual(result.breakdown.map((l) => l.id), ids);
+    assert.equal(result.score, 54);
+  });
+
   it('uses custom thresholds and rule cap from the policy', () => {
     const p = policy({ thresholds: { 'review-now': 55, 'needs-info': 45 }, weights: { rulesTotalMin: -5 } });
     const result = scoreChecks([brokenRule('a'), brokenRule('b'), check('ci', 10)], p);
