@@ -61,7 +61,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with matching, unrelated and partially related fixtures.
 
 ### PR-009 Scoring and priority
-- Status: review
+- Status: review (PR #9)
 - Size: S
 - Depends on: PR-006, PR-007, PR-008
 - Goal: `src/score.ts` combines `CheckResult`s with policy weights into a 0–100 score and a priority (`review-now`, `needs-info`, `low-evidence`), with a breakdown list.
