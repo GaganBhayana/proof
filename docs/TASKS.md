@@ -68,7 +68,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for thresholds, clamping and custom weights.
 
 ### PR-010 Evidence card renderer
-- Status: review (PR #10)
+- Status: done (PR #10)
 - Size: M
 - Depends on: PR-009
 - Goal: `src/card.ts` renders the sticky Markdown card: priority badge line, score with breakdown table, per-check details with evidence, "what would raise this score" tips for the contributor, and a hidden marker `<!-- proof:card -->`.
