@@ -104,7 +104,13 @@ interface Tip {
 }
 
 function tipsSection(checks: readonly CheckResult[], policy: Policy): string {
-  const tips = checks.flatMap((check) => tipFor(check, policy) ?? []);
+  // With no issue linked, the match bonus can't be earned yet; the linked-issue tip comes first.
+  const noIssue = checks.some((check) => check.id === 'linked-issue' && check.evidence.length === 0);
+  const tips = checks
+    .filter((check) => !(noIssue && check.id === 'match'))
+    .flatMap((check) => tipFor(check, policy) ?? [])
+    // A tip worth 0 points (its weight is 0 in the policy) asks for something that can't change the score.
+    .filter((tip) => tip.gain === undefined || tip.gain > 0);
   // Stable sort: biggest known gain first, rule tips (no gain) last in check order.
   tips.sort((a, b) => (b.gain ?? 0) - (a.gain ?? 0));
   const lines = tips.map((tip) => `- ${tip.text}${tip.gain !== undefined && tip.gain > 0 ? ` (up to +${formatNumber(tip.gain)})` : ''}`);
@@ -160,22 +166,25 @@ function formatNumber(n: number): string {
 
 /** C0 and C1 controls, DEL, and Unicode line and paragraph separators. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+/** Bidi marks, embeddings, overrides and isolates, which can make text display reversed (Trojan Source). */
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 /** Markdown punctuation that is backslash-escaped. `$` is GitHub's math delimiter. */
 const MARKDOWN_PUNCTUATION = /[\\`*_[\]()!|~$]/g;
 const ZWSP = '&#8203;';
 
-/** Collapses control characters and whitespace runs to one space, trims, and cuts to `max` characters. */
+/** Removes bidi controls, collapses control characters and whitespace runs to one space, trims, and cuts to `max` characters. */
 function flatten(text: string, max: number): string {
-  const flat = text.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
+  const flat = text.replace(BIDI, '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
   const chars = Array.from(flat);
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : flat;
 }
 
 /**
  * Makes untrusted text safe to place inline in the card, including in a table cell.
- * Newlines become spaces; HTML is entity-escaped; Markdown punctuation is backslash-escaped;
- * a zero-width space follows `@` and `#` so mentions and issue references stay plain text,
- * and breaks `://` and `www.` so bare URLs are not auto-linked. Cut to {@link MAX_TEXT_LENGTH}.
+ * Bidi controls are removed and newlines become spaces; HTML is entity-escaped; Markdown
+ * punctuation is backslash-escaped; a zero-width space follows `@` and `#` and splits `GH-`
+ * so mentions and issue references stay plain text, and breaks `://` and `www.` so bare URLs
+ * are not auto-linked. Cut to {@link MAX_TEXT_LENGTH}.
  */
 export function escapeText(text: string, max: number = MAX_TEXT_LENGTH): string {
   return flatten(text, max)
@@ -184,6 +193,7 @@ export function escapeText(text: string, max: number = MAX_TEXT_LENGTH): string 
     .replace(/>/g, '&gt;')
     .replace(MARKDOWN_PUNCTUATION, '\\$&')
     .replace(/[@#]/g, `$&${ZWSP}`)
+    .replace(/\bGH-(?=\d)/gi, (m) => `${m.slice(0, 2)}${ZWSP}-`)
     .replace(/:\/\//g, `:${ZWSP}//`)
     .replace(/\bwww\./gi, (m) => `${m.slice(0, 3)}${ZWSP}.`);
 }

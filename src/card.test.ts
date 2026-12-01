@@ -129,6 +129,41 @@ describe('renderCard', () => {
     assert.ok(!renderCard({ ...reviewNowCard, headSha: 'main`<b>' }).includes('Checked commit'));
   });
 
+  it('skips the match tip when no issue is linked, and keeps it when a linked issue does not match', () => {
+    const tipLine = 'Explain in the description how the change addresses the linked issue';
+    assert.ok(!renderCard(lowEvidenceCard).includes(tipLine));
+    assert.ok(renderCard(needsInfoCard).includes(tipLine));
+  });
+
+  it('leaves out tips whose weight is 0 in the policy', () => {
+    const parsed = parsePolicy({ weights: { linkedIssue: 0, testsAdded: 0 } });
+    assert.ok(parsed.ok);
+    const checks: CheckResult[] = [
+      { id: 'linked-issue', passed: false, points: 0, message: 'No linked issue', evidence: [] },
+      { id: 'tests.added', passed: false, points: 0, message: 'No test changes', evidence: [] },
+    ];
+    const card = renderCard({ score: scoreChecks(checks, parsed.policy), checks, policy: parsed.policy });
+    assert.ok(!card.includes('Link the issue'));
+    assert.ok(!card.includes('Add or update a test'));
+    assert.ok(card.includes('Nothing to add'));
+  });
+
+  it('removes bidi controls from paths, quotes and messages', () => {
+    const checks: CheckResult[] = [
+      {
+        id: 'rules.x',
+        passed: false,
+        points: -5,
+        message: 'Rule \u202ebroken\u202c',
+        evidence: [{ note: 'n', file: 'src/\u202etxt.exe', quote: 'a\u2066b\u2069c\u200f' }],
+      },
+    ];
+    const card = renderCard({ score: scoreChecks(checks), checks });
+    assert.ok(!/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(card));
+    assert.ok(card.includes('in `src/txt.exe`: `abc`'));
+    assert.ok(card.includes('Rule broken'));
+  });
+
   it('ignores evidence line numbers that are not positive integers', () => {
     const checks: CheckResult[] = [
       { id: 'tests.added', passed: false, points: 0, message: 'No test changes', evidence: [{ note: 'n', file: 'a.ts', line: -1 }, { note: 'm', file: 'b.ts', line: 1.5 }] },
@@ -152,6 +187,7 @@ describe('escapeText', () => {
   it('breaks mentions, references and auto-links with a zero-width space', () => {
     assert.equal(escapeText('@octocat #12'), '@&#8203;octocat #&#8203;12');
     assert.equal(escapeText('https://x.example WWW.y.example'), 'https:&#8203;//x.example WWW&#8203;.y.example');
+    assert.equal(escapeText('GH-12 gh-3 GH-x pGH-4'), 'GH&#8203;-12 gh&#8203;-3 GH-x pGH-4');
   });
 
   it('cuts long text by characters, not UTF-16 units', () => {

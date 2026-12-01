@@ -44,7 +44,6 @@ PRoof found little evidence yet that this PR is ready. This is not a judgement o
 
 - Restore the deleted or skipped tests, or explain in the description why they must go. (up to +20)
 - Fix the failing CI checks. (up to +20)
-- Explain in the description how the change addresses the linked issue, naming the files or functions it touches. (up to +15)
 - Link the issue this PR fixes with a closing keyword in the description, for example `Fixes #123`. (up to +10)
 - Add or update a test that covers the change. (up to +10)
 - Move unrelated changes (lockfiles, formatting, generated files) out of this PR, or split a very large PR. (up to +10)
