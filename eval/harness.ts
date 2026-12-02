@@ -68,29 +68,93 @@ function isDoc(value: unknown): boolean {
   return isRecord(value) && typeof value['path'] === 'string' && typeof value['text'] === 'string';
 }
 
-/** Structural checks on one parsed line. Returns problems, or an empty list. */
+const FILE_STATUSES: readonly string[] = ['added', 'modified', 'removed', 'renamed', 'copied', 'changed', 'unchanged'];
+const CONCLUSIONS: readonly string[] = ['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required', 'pending'];
+
+const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** Checks every entry of the array at `where`, if it is an array. `check` returns problems for one entry. */
+function entryProblems(list: unknown, where: string, check: (entry: Record<string, unknown>) => string[]): string[] {
+  if (!Array.isArray(list)) return [`${where} must be an array`];
+  return list.flatMap((entry, i) => (isRecord(entry) ? check(entry) : ['must be an object']).map((p) => `${where}[${i}] ${p}`));
+}
+
+function stringListProblems(list: unknown, where: string): string[] {
+  if (!Array.isArray(list)) return [`${where} must be an array`];
+  return list.flatMap((entry, i) => (typeof entry === 'string' ? [] : [`${where}[${i}] must be a string`]));
+}
+
+function fileProblems(f: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  if (typeof f['path'] !== 'string' || f['path'] === '') problems.push('path must be a non-empty string');
+  if (!FILE_STATUSES.includes(f['status'] as string)) problems.push(`status must be one of ${FILE_STATUSES.join(', ')}`);
+  for (const key of ['additions', 'deletions']) if (!isCount(f[key])) problems.push(`${key} must be an integer >= 0`);
+  for (const key of ['patch', 'previousPath']) if (key in f && typeof f[key] !== 'string') problems.push(`${key} must be a string when present`);
+  return problems;
+}
+
+function checkProblems(c: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  if (typeof c['name'] !== 'string') problems.push('name must be a string');
+  if (!CONCLUSIONS.includes(c['conclusion'] as string)) problems.push(`conclusion must be one of ${CONCLUSIONS.join(', ')}`);
+  return problems;
+}
+
+function linkProblems(l: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  for (const key of ['owner', 'repo']) if (typeof l[key] !== 'string') problems.push(`${key} must be a string`);
+  if (!Number.isSafeInteger(l['number'])) problems.push('number must be an integer');
+  if (l['strength'] !== 'closing' && l['strength'] !== 'mention') problems.push('strength must be closing or mention');
+  return problems;
+}
+
+function issueProblems(issue: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  for (const key of ['owner', 'repo', 'title', 'body']) if (typeof issue[key] !== 'string') problems.push(`${key} must be a string`);
+  if (!Number.isSafeInteger(issue['number'])) problems.push('number must be an integer');
+  if (issue['state'] !== 'open' && issue['state'] !== 'closed') problems.push('state must be open or closed');
+  problems.push(...stringListProblems(issue['labels'], 'labels'));
+  return problems;
+}
+
+function authorProblems(author: unknown): string[] {
+  if (!isRecord(author)) return ['pr.author must be an object'];
+  const problems: string[] = [];
+  for (const key of ['login', 'association']) if (typeof author[key] !== 'string') problems.push(`pr.author.${key} must be a string`);
+  for (const key of ['isFirstTime', 'isBot']) if (typeof author[key] !== 'boolean') problems.push(`pr.author.${key} must be a boolean`);
+  if (problems.length === 0 && !isExternalAuthor(author as unknown as PrSnapshot['author'])) {
+    problems.push('pr.author is not an external author, so PRoof would not triage this PR');
+  }
+  return problems;
+}
+
+function prProblems(pr: unknown): string[] {
+  if (!isRecord(pr)) return ['pr must be an object'];
+  const problems: string[] = [];
+  for (const key of ['owner', 'repo', 'title', 'body', 'baseSha', 'headSha']) if (typeof pr[key] !== 'string') problems.push(`pr.${key} must be a string`);
+  if (!Number.isSafeInteger(pr['number'])) problems.push('pr.number must be an integer');
+  problems.push(...authorProblems(pr['author']));
+  problems.push(...entryProblems(pr['files'], 'pr.files', fileProblems));
+  problems.push(...entryProblems(pr['checks'], 'pr.checks', checkProblems));
+  problems.push(...stringListProblems(pr['labels'], 'pr.labels'));
+  problems.push(...stringListProblems(pr['commitMessages'], 'pr.commitMessages'));
+  if ('linkedIssues' in pr) problems.push(...entryProblems(pr['linkedIssues'], 'pr.linkedIssues', linkProblems));
+  return problems;
+}
+
+/**
+ * Structural checks on one parsed line, down to each file, check, linked issue and
+ * issue entry, so a hand-written case fails here with a line number rather than
+ * inside a check. Returns problems, or an empty list.
+ */
 function caseProblems(value: unknown): string[] {
   if (!isRecord(value)) return ['not a JSON object'];
   const problems: string[] = [];
   if (typeof value['id'] !== 'string' || !ID.test(value['id'])) problems.push('id must be kebab-case');
   if (typeof value['note'] !== 'string' || value['note'].trim() === '') problems.push('note is required');
   if (!PRIORITIES.includes(value['expected'] as Priority)) problems.push(`expected must be one of ${PRIORITIES.join(', ')}`);
-  const pr = value['pr'];
-  if (!isRecord(pr)) {
-    problems.push('pr must be an object');
-  } else {
-    for (const key of ['owner', 'repo', 'title', 'body', 'baseSha', 'headSha']) if (typeof pr[key] !== 'string') problems.push(`pr.${key} must be a string`);
-    if (!Number.isSafeInteger(pr['number'])) problems.push('pr.number must be an integer');
-    for (const key of ['files', 'labels', 'checks', 'commitMessages']) if (!Array.isArray(pr[key])) problems.push(`pr.${key} must be an array`);
-    if ('linkedIssues' in pr && !Array.isArray(pr['linkedIssues'])) problems.push('pr.linkedIssues must be an array when present');
-    const author = pr['author'];
-    if (!isRecord(author) || typeof author['login'] !== 'string' || typeof author['isFirstTime'] !== 'boolean' || typeof author['isBot'] !== 'boolean') {
-      problems.push('pr.author needs login, association, isFirstTime and isBot');
-    } else if (!isExternalAuthor(author as unknown as PrSnapshot['author'])) {
-      problems.push('pr.author is not an external author, so PRoof would not triage this PR');
-    }
-  }
-  if (!Array.isArray(value['issues'])) problems.push('issues must be an array');
+  problems.push(...prProblems(value['pr']));
+  problems.push(...entryProblems(value['issues'], 'issues', issueProblems));
   for (const key of ['contributing', 'prTemplate']) if (key in value && !isDoc(value[key])) problems.push(`${key} needs path and text`);
   return problems;
 }

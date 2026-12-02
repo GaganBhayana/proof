@@ -76,6 +76,42 @@ describe('parseDataset', () => {
     assert.match(result.errors[0] ?? '', /not an external author/);
   });
 
+  it('validates each file, check, linked issue and issue entry with its index', () => {
+    const result = parseDataset(line({
+      ...base,
+      pr: {
+        ...base.pr,
+        files: [base.pr.files[0], { status: 'modified', additions: 1, deletions: -1 }, 'x'],
+        checks: [null, { name: 'ci', conclusion: 'green' }],
+        labels: ['ok', 3],
+        commitMessages: [null],
+        linkedIssues: [{ owner: 'acme', repo: 'lib', number: '3', strength: 'closes' }],
+      },
+      issues: [{ owner: 'acme', repo: 'lib', number: 3, state: 'open', labels: [] }],
+    }));
+    assert.ok(!result.ok);
+    assert.deepEqual(result.errors, [
+      'line 1: pr.files[1] path must be a non-empty string',
+      'line 1: pr.files[1] deletions must be an integer >= 0',
+      'line 1: pr.files[2] must be an object',
+      'line 1: pr.checks[0] must be an object',
+      'line 1: pr.checks[1] conclusion must be one of success, failure, neutral, cancelled, skipped, timed_out, action_required, pending',
+      'line 1: pr.labels[1] must be a string',
+      'line 1: pr.commitMessages[0] must be a string',
+      'line 1: pr.linkedIssues[0] number must be an integer',
+      'line 1: pr.linkedIssues[0] strength must be closing or mention',
+      'line 1: issues[0] title must be a string',
+      'line 1: issues[0] body must be a string',
+    ]);
+  });
+
+  it('names a missing author field instead of calling the author a maintainer', () => {
+    const { association: _, ...author } = base.pr.author;
+    const result = parseDataset(line({ ...base, pr: { ...base.pr, author } }));
+    assert.ok(!result.ok);
+    assert.deepEqual(result.errors, ['line 1: pr.author.association must be a string']);
+  });
+
   it('rejects contributing docs without path and text', () => {
     const result = parseDataset(line({ ...base, contributing: { text: 'x' } }));
     assert.ok(!result.ok);
@@ -183,5 +219,11 @@ describe('eval/run.ts', () => {
     const result = run(file);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /line 1: invalid JSON/);
+  });
+
+  it('exits 1 with a plain message, not a stack trace, when the file is missing', () => {
+    const result = run(join(mkdtempSync(join(tmpdir(), 'proof-eval-')), 'missing.jsonl'));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^Cannot read dataset .*missing\.jsonl: ENOENT\n$/);
   });
 });
