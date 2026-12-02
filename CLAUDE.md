@@ -20,7 +20,7 @@ If the npm registry is unreachable (offline agent sessions), use the global tool
 mkdir -p node_modules/@types
 [ -e node_modules/@types/node ] || ln -s "$(npm root -g 2>/dev/null)/@types/node" node_modules/@types/node 2>/dev/null \
   || ln -s /opt/npm-tools/node_modules/@types/node node_modules/@types/node
-tsc -p tsconfig.json && node --test "src/**/*.test.ts"
+tsc -p tsconfig.json && node --test "src/**/*.test.ts" "eval/**/*.test.ts"
 ```
 
 Never commit `node_modules/`.

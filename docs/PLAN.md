@@ -72,7 +72,7 @@ Start at 50. Add or subtract documented points: linked issue closed by the PR th
 
 ## Evaluation
 
-A labelled set of real public PRs (good, needs-info, low-quality) in `eval/dataset.jsonl` with expected priorities. `npm run eval` reports precision, recall and the false-positive rate on first-time contributors. The launch bar: false positives under 2%, `review-now` precision above 80%.
+A labelled set of PRs (good, needs-info, low-quality) in `eval/dataset.jsonl` with expected priorities, one JSON object per line (`id`, `note`, `expected`, `pr`, `issues`, optional `contributing` and `prTemplate`). It starts with 20 synthetic but realistic cases; real public PRs are added over time. `npm run eval` runs every check offline and prints accuracy, per-priority precision and recall, a confusion matrix and the false-positive rate on first-time contributors as Markdown. A false positive there is a first-time contributor's PR ranked lower than its expected priority, the mistake that turns newcomers away. The launch bar: false positives under 2%, `review-now` precision above 80%.
 
 ## Milestones
 
