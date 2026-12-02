@@ -75,7 +75,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: snapshot tests for each priority; content from the PR is escaped.
 
 ### PR-011 Eval harness and seed dataset
-- Status: todo
+- Status: review
 - Size: M
 - Depends on: PR-009
 - Goal: `eval/dataset.jsonl` with 20 synthetic but realistic PR snapshots and expected priorities; `eval/run.ts` (`npm run eval`) reports accuracy, per-class precision and recall, and false positives on first-time contributors.
