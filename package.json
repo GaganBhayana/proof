@@ -17,8 +17,9 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test \"src/**/*.test.ts\"",
-    "check": "npm run typecheck && npm test"
+    "test": "node --test \"src/**/*.test.ts\" \"eval/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test",
+    "eval": "node eval/run.ts"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
