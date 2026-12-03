@@ -84,7 +84,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 ## M1 App wiring (target 15 Jan 2027)
 
 ### PR-012 Pipeline skeleton
-- Status: review (PR #12)
+- Status: done (PR #12)
 - Size: M
 - Depends on: PR-010
 - Goal: create `src/pipeline.ts` that takes collectors and actions as interfaces and runs checks → score → card, using PRoof's own types. (The forge-core dependency moved to PR-012b because forge-core has not tagged v0.1.0 yet.)
