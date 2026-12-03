@@ -8,7 +8,10 @@ import { evaluateRules } from './rules/evaluate.ts';
 import { ciState, scoreChecks, signalChecks, type Score, type ScoreSignals } from './score.ts';
 import type { CheckResult, IssueSnapshot, LinkedIssueRef, PrSnapshot } from './types.ts';
 
-/** Outcome of one I/O step: a value, or a plain-language error. */
+/**
+ * Outcome of one I/O step: a value, or a plain-language error. The error text usually comes
+ * from an API response or an exception, so treat it as untrusted and escape it before rendering.
+ */
 export type StepResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
 
 /**
@@ -20,11 +23,20 @@ export interface Collectors {
   pr(): Promise<StepResult<PrSnapshot>>;
   /** Parsed `.proof.yml` contents, or `undefined` when the file is absent. */
   policy(): Promise<StepResult<unknown>>;
-  /** The linked issues that could be read. Only called when there is at least one link. */
+  /**
+   * The linked issues that could be read; may be fewer than asked, or none. Only called when
+   * there is at least one link, with at most {@link MAX_ISSUES_FETCHED} refs (see {@link issuesToFetch}).
+   */
   issues(refs: readonly LinkedIssueRef[]): Promise<StepResult<readonly IssueSnapshot[]>>;
   /** CONTRIBUTING.md and the PR template; either may be absent. */
   ruleSources(): Promise<StepResult<RuleSources>>;
 }
+
+/**
+ * Most linked issues fetched for one PR. The refs come from the untrusted PR title and body,
+ * so without a cap one PR could make the collector spend the installation's API quota.
+ */
+export const MAX_ISSUES_FETCHED = 5;
 
 /** Name of a {@link Collectors} method, used to say which one failed. */
 export type CollectorName = keyof Collectors;
@@ -45,10 +57,10 @@ export interface Action {
   run(report: TriageReport): Promise<StepResult<void>>;
 }
 
-/** How one action went. */
+/** How one action went. A failed action's `error` is untrusted text; see {@link StepResult}. */
 export type ActionOutcome = { readonly name: string; readonly ok: true } | { readonly name: string; readonly ok: false; readonly error: string };
 
-/** Outcome of {@link runPipeline}. Actions run only when the status is `done`. */
+/** Outcome of {@link runPipeline}. Actions run only when the status is `done`. A collector `error` is untrusted text. */
 export type PipelineResult =
   | { readonly status: 'done'; readonly report: TriageReport; readonly actions: readonly ActionOutcome[] }
   | { readonly status: 'skipped'; readonly reason: 'not-external'; readonly pr: PrSnapshot }
@@ -83,8 +95,10 @@ export function triagePr(inputs: TriageInputs, policy: Policy = DEFAULT_POLICY):
  * - An invalid `.proof.yml` stops the run with its errors rather than falling back to
  *   defaults, so a typo never silently changes labels or thresholds; no action runs.
  * - PRs by authors the policy does not count as external are skipped.
- * - Issues are fetched only when the PR links one and `match` is on; rule sources only when `rules` is on.
- * - A failed action is recorded in `actions` and the remaining actions still run.
+ * - Issues are fetched only when the PR links one and `match` is on, at most {@link MAX_ISSUES_FETCHED}
+ *   of them (closing links first); rule sources only when `rules` is on.
+ * - Actions run one at a time, each after the previous one settles. A failed action is recorded
+ *   in `actions` and the remaining actions still run.
  */
 export async function runPipeline(collectors: Collectors, actions: readonly Action[]): Promise<PipelineResult> {
   const [pr, rawPolicy] = await Promise.all([collect('pr', () => collectors.pr()), collect('policy', () => collectors.policy())]);
@@ -97,7 +111,7 @@ export async function runPipeline(collectors: Collectors, actions: readonly Acti
 
   const wantIssues = policy.checks.match && pr.value.linkedIssues.length > 0;
   const [issues, ruleSources] = await Promise.all([
-    wantIssues ? collect('issues', () => collectors.issues(pr.value.linkedIssues)) : notCalled<readonly IssueSnapshot[]>([]),
+    wantIssues ? collect('issues', () => collectors.issues(issuesToFetch(pr.value.linkedIssues))) : notCalled<readonly IssueSnapshot[]>([]),
     policy.checks.rules ? collect('ruleSources', () => collectors.ruleSources()) : notCalled<RuleSources>({}),
   ]);
   if (!issues.ok) return issues.failure;
@@ -109,6 +123,16 @@ export async function runPipeline(collectors: Collectors, actions: readonly Acti
   const outcomes: ActionOutcome[] = [];
   for (const action of actions) outcomes.push(await runAction(action, report));
   return { status: 'done', report, actions: outcomes };
+}
+
+/**
+ * Picks which linked issues to fetch: closing links first (the issues the PR says it fixes),
+ * then mentions, each in order of appearance, at most {@link MAX_ISSUES_FETCHED}.
+ */
+export function issuesToFetch(refs: readonly LinkedIssueRef[]): LinkedIssueRef[] {
+  const closing = refs.filter((ref) => ref.strength === 'closing');
+  const mentions = refs.filter((ref) => ref.strength !== 'closing');
+  return [...closing, ...mentions].slice(0, MAX_ISSUES_FETCHED);
 }
 
 type Collected<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: PipelineResult };

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { CARD_MARKER } from './card.ts';
-import { runPipeline, triagePr, type Action, type Collectors, type StepResult, type TriageReport } from './pipeline.ts';
+import { issuesToFetch, MAX_ISSUES_FETCHED, runPipeline, triagePr, type Action, type Collectors, type StepResult, type TriageReport } from './pipeline.ts';
 import type { RuleSources } from './rules/contributing.ts';
 import type { IssueSnapshot, LinkedIssueRef } from './types.ts';
 import { makeAuthor, makeFile, makeIssue, makePr } from '../test/fixtures/pr.ts';
@@ -118,6 +118,62 @@ describe('runPipeline', () => {
     assert.equal(third.seen.length, 1);
   });
 
+  it('runs actions one at a time, each after the previous one settles', async () => {
+    const events: string[] = [];
+    const slow: Action = {
+      name: 'card',
+      run: async () => {
+        events.push('card:start');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        events.push('card:end');
+        return { ok: true, value: undefined };
+      },
+    };
+    const next: Action = {
+      name: 'labels',
+      run: async () => {
+        events.push('labels:start');
+        return { ok: true, value: undefined };
+      },
+    };
+    const result = await runPipeline(fakeCollectors(), [slow, next]);
+    assert.ok(result.status === 'done');
+    assert.deepEqual(events, ['card:start', 'card:end', 'labels:start']);
+  });
+
+  it('reports a rejection that is not an Error as text', async () => {
+    const result = await runPipeline(fakeCollectors(), [recorder('card', () => Promise.reject('label API down'))]);
+    assert.ok(result.status === 'done');
+    assert.deepEqual(result.actions, [{ name: 'card', ok: false, error: 'label API down' }]);
+  });
+
+  it('still scores a PR whose linked issues could not be read', async () => {
+    const collectors = fakeCollectors({ issues: () => ok<readonly IssueSnapshot[]>([]) });
+    const result = await runPipeline(collectors, []);
+    assert.ok(result.status === 'done');
+    assert.ok(collectors.calls.includes('issues'));
+    assert.ok(!result.report.checks.some((c) => c.id === 'match'), 'no match line without an issue to match');
+    assert.ok(result.report.checks.some((c) => c.id === 'linked-issue' && c.passed));
+  });
+
+  it('fetches at most MAX_ISSUES_FETCHED linked issues, closing links first', async () => {
+    const mentions = Array.from({ length: 1000 }, (_, i): LinkedIssueRef => ({ owner: `spam${i}`, repo: 'r', number: i + 1, strength: 'mention' }));
+    const closing: LinkedIssueRef = { owner: 'acme', repo: 'widgets', number: 12, strength: 'closing' };
+    let asked: readonly LinkedIssueRef[] = [];
+    const collectors = fakeCollectors({
+      pr: () => ok(makePr({ linkedIssues: [...mentions, closing] })),
+      issues: (refs) => {
+        asked = refs;
+        return ok<readonly IssueSnapshot[]>([]);
+      },
+    });
+    const result = await runPipeline(collectors, []);
+    assert.ok(result.status === 'done');
+    assert.equal(asked.length, MAX_ISSUES_FETCHED);
+    assert.deepEqual(asked[0], closing);
+    assert.deepEqual(asked.slice(1), mentions.slice(0, MAX_ISSUES_FETCHED - 1));
+  });
+
   it('skips PRs by authors who are not external, before fetching issues or rules', async () => {
     const action = recorder('card');
     const collectors = fakeCollectors({ pr: () => ok(makePr({ author: makeAuthor({ association: 'MEMBER' }) })) });
@@ -146,5 +202,31 @@ describe('runPipeline', () => {
     assert.ok(result.status === 'done');
     assert.deepEqual(collectors.calls.sort(), ['policy', 'pr']);
     assert.ok(!result.report.checks.some((c) => c.id === 'match' || c.id.startsWith('rules.')));
+  });
+});
+
+describe('issuesToFetch', () => {
+  const ref = (number: number, strength: LinkedIssueRef['strength']): LinkedIssueRef => ({ owner: 'acme', repo: 'widgets', number, strength });
+
+  it('keeps a short list as it is when it has no closing links to move', () => {
+    assert.deepEqual(issuesToFetch([ref(1, 'mention'), ref(2, 'mention')]), [ref(1, 'mention'), ref(2, 'mention')]);
+  });
+
+  it('puts closing links first and keeps the order within each kind', () => {
+    assert.deepEqual(issuesToFetch([ref(1, 'mention'), ref(2, 'closing'), ref(3, 'mention'), ref(4, 'closing')]), [
+      ref(2, 'closing'),
+      ref(4, 'closing'),
+      ref(1, 'mention'),
+      ref(3, 'mention'),
+    ]);
+  });
+
+  it('returns an empty list for no links', () => {
+    assert.deepEqual(issuesToFetch([]), []);
+  });
+
+  it('caps closing links too', () => {
+    const many = Array.from({ length: MAX_ISSUES_FETCHED + 3 }, (_, i) => ref(i + 1, 'closing'));
+    assert.deepEqual(issuesToFetch(many), many.slice(0, MAX_ISSUES_FETCHED));
   });
 });
