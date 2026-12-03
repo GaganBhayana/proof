@@ -1,0 +1,137 @@
+import { renderCard } from './card.ts';
+import { matchIssues } from './checks/match.ts';
+import { analyzeScope } from './checks/scope.ts';
+import { analyzeTests } from './checks/tests.ts';
+import { DEFAULT_POLICY, isExternalAuthor, parsePolicy, type Policy, type PolicyError } from './policy.ts';
+import { extractContributingRules, type RuleSources } from './rules/contributing.ts';
+import { evaluateRules } from './rules/evaluate.ts';
+import { ciState, scoreChecks, signalChecks, type Score, type ScoreSignals } from './score.ts';
+import type { CheckResult, IssueSnapshot, LinkedIssueRef, PrSnapshot } from './types.ts';
+
+/** Outcome of one I/O step: a value, or a plain-language error. */
+export type StepResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
+
+/**
+ * Gathers the inputs for one PR. Each method returns a result object for expected
+ * failures (API errors, rate limits); a rejection is reported the same way.
+ */
+export interface Collectors {
+  /** The PR snapshot, with `linkedIssues` already filled in. */
+  pr(): Promise<StepResult<PrSnapshot>>;
+  /** Parsed `.proof.yml` contents, or `undefined` when the file is absent. */
+  policy(): Promise<StepResult<unknown>>;
+  /** The linked issues that could be read. Only called when there is at least one link. */
+  issues(refs: readonly LinkedIssueRef[]): Promise<StepResult<readonly IssueSnapshot[]>>;
+  /** CONTRIBUTING.md and the PR template; either may be absent. */
+  ruleSources(): Promise<StepResult<RuleSources>>;
+}
+
+/** Name of a {@link Collectors} method, used to say which one failed. */
+export type CollectorName = keyof Collectors;
+
+/** What every action receives once the PR has been triaged. */
+export interface TriageReport {
+  readonly pr: PrSnapshot;
+  readonly policy: Policy;
+  readonly checks: readonly CheckResult[];
+  readonly score: Score;
+  /** The evidence card as GitHub Markdown, already escaped. */
+  readonly card: string;
+}
+
+/** One thing to do with the report, such as posting the card or syncing labels. */
+export interface Action {
+  readonly name: string;
+  run(report: TriageReport): Promise<StepResult<void>>;
+}
+
+/** How one action went. */
+export type ActionOutcome = { readonly name: string; readonly ok: true } | { readonly name: string; readonly ok: false; readonly error: string };
+
+/** Outcome of {@link runPipeline}. Actions run only when the status is `done`. */
+export type PipelineResult =
+  | { readonly status: 'done'; readonly report: TriageReport; readonly actions: readonly ActionOutcome[] }
+  | { readonly status: 'skipped'; readonly reason: 'not-external'; readonly pr: PrSnapshot }
+  | { readonly status: 'failed'; readonly stage: 'collect'; readonly collector: CollectorName; readonly error: string }
+  | { readonly status: 'failed'; readonly stage: 'policy'; readonly errors: readonly PolicyError[] };
+
+/** The inputs {@link triagePr} needs. */
+export interface TriageInputs {
+  readonly pr: PrSnapshot;
+  readonly issues: readonly IssueSnapshot[];
+  readonly ruleSources: RuleSources;
+}
+
+/** Runs every pure check on a PR and scores it. Shared by {@link runPipeline} and the eval harness. */
+export function triagePr(inputs: TriageInputs, policy: Policy = DEFAULT_POLICY): { readonly checks: CheckResult[]; readonly score: Score } {
+  const { pr, issues } = inputs;
+  const signals: ScoreSignals = {
+    linkedIssues: pr.linkedIssues,
+    ...(issues.length > 0 ? { issueMatch: matchIssues(issues, pr.files).score } : {}),
+    tests: analyzeTests(pr.files),
+    churn: analyzeScope(pr.files).churn,
+    ci: ciState(pr.checks),
+    rules: evaluateRules(extractContributingRules(inputs.ruleSources), pr),
+  };
+  const checks = signalChecks(signals, policy);
+  return { checks, score: scoreChecks(checks, policy) };
+}
+
+/**
+ * Collects a PR's inputs, triages it, renders the card and runs each action in order.
+ * - A failed collector stops the run with a `collect` failure naming it; no action runs.
+ * - An invalid `.proof.yml` stops the run with its errors rather than falling back to
+ *   defaults, so a typo never silently changes labels or thresholds; no action runs.
+ * - PRs by authors the policy does not count as external are skipped.
+ * - Issues are fetched only when the PR links one and `match` is on; rule sources only when `rules` is on.
+ * - A failed action is recorded in `actions` and the remaining actions still run.
+ */
+export async function runPipeline(collectors: Collectors, actions: readonly Action[]): Promise<PipelineResult> {
+  const [pr, rawPolicy] = await Promise.all([collect('pr', () => collectors.pr()), collect('policy', () => collectors.policy())]);
+  if (!pr.ok) return pr.failure;
+  if (!rawPolicy.ok) return rawPolicy.failure;
+  const parsed = parsePolicy(rawPolicy.value);
+  if (!parsed.ok) return { status: 'failed', stage: 'policy', errors: parsed.errors };
+  const policy = parsed.policy;
+  if (!isExternalAuthor(pr.value.author, policy.external)) return { status: 'skipped', reason: 'not-external', pr: pr.value };
+
+  const wantIssues = policy.checks.match && pr.value.linkedIssues.length > 0;
+  const [issues, ruleSources] = await Promise.all([
+    wantIssues ? collect('issues', () => collectors.issues(pr.value.linkedIssues)) : notCalled<readonly IssueSnapshot[]>([]),
+    policy.checks.rules ? collect('ruleSources', () => collectors.ruleSources()) : notCalled<RuleSources>({}),
+  ]);
+  if (!issues.ok) return issues.failure;
+  if (!ruleSources.ok) return ruleSources.failure;
+
+  const { checks, score } = triagePr({ pr: pr.value, issues: issues.value, ruleSources: ruleSources.value }, policy);
+  const card = renderCard({ score, checks, policy, headSha: pr.value.headSha });
+  const report: TriageReport = { pr: pr.value, policy, checks, score, card };
+  const outcomes: ActionOutcome[] = [];
+  for (const action of actions) outcomes.push(await runAction(action, report));
+  return { status: 'done', report, actions: outcomes };
+}
+
+type Collected<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: PipelineResult };
+
+/** Stands in for a collector that is not called. */
+const notCalled = async <T>(value: T): Promise<Collected<T>> => ({ ok: true, value });
+
+/** Calls one collector, turning an error result or a rejection into a failure that names it. */
+async function collect<T>(name: CollectorName, call: () => Promise<StepResult<T>>): Promise<Collected<T>> {
+  const step = await settle(call);
+  return step.ok ? step : { ok: false, failure: { status: 'failed', stage: 'collect', collector: name, error: step.error } };
+}
+
+async function runAction(action: Action, report: TriageReport): Promise<ActionOutcome> {
+  const step = await settle(() => action.run(report));
+  return step.ok ? { name: action.name, ok: true } : { name: action.name, ok: false, error: step.error };
+}
+
+/** Awaits a step, turning a rejection into an error result. */
+async function settle<T>(step: () => Promise<StepResult<T>>): Promise<StepResult<T>> {
+  try {
+    return await step();
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
