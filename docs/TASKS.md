@@ -83,17 +83,24 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 
 ## M1 App wiring (target 15 Jan 2027)
 
-### PR-012 Depend on forge-core and build the pipeline skeleton
-- Status: todo
-- Size: S
+### PR-012 Pipeline skeleton
+- Status: done (PR #12)
+- Size: M
 - Depends on: PR-010
-- Goal: add forge-core (Git dependency on its v0.1.0 tag), create `src/pipeline.ts` that takes collectors and actions as interfaces and runs checks → score → card.
+- Goal: create `src/pipeline.ts` that takes collectors and actions as interfaces and runs checks → score → card, using PRoof's own types. (The forge-core dependency moved to PR-012b because forge-core has not tagged v0.1.0 yet.)
 - Acceptance: pipeline test with fake collectors produces a card.
+
+### PR-012b Depend on forge-core v0.1.0
+- Status: blocked: waiting for the forge-core v0.1.0 tag (FC-013)
+- Size: S
+- Depends on: PR-012; external: forge-core FC-013 (the forge-core v0.1.0 tag must exist)
+- Goal: add forge-core as a Git dependency on its v0.1.0 tag, and replace PRoof-local helpers that duplicate forge-core (for example the pipeline's `StepResult` type or evidence rendering) where that simplifies the code.
+- Acceptance: `npm install && npm run check` green in CI with the dependency.
 
 ### PR-013 Collectors over the GitHub API
 - Status: todo
 - Size: M
-- Depends on: PR-012
+- Depends on: PR-012, PR-012b
 - Goal: `src/collect/` builds a `PrSnapshot` from the API: PR, files (paginated), linked issues, check runs, author association and first-time status, CONTRIBUTING.md and PR template.
 - Acceptance: tests against forge-core's fake HTTP client with recorded fixtures.
 

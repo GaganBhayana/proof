@@ -1,11 +1,7 @@
-import { matchIssues } from '../src/checks/match.ts';
-import { analyzeScope } from '../src/checks/scope.ts';
-import { analyzeTests } from '../src/checks/tests.ts';
 import { extractLinkedIssues } from '../src/extract/links.ts';
+import { triagePr } from '../src/pipeline.ts';
 import { DEFAULT_POLICY, isExternalAuthor, PRIORITIES, type Policy, type Priority } from '../src/policy.ts';
-import { extractContributingRules, type RuleSources, type SourceDoc } from '../src/rules/contributing.ts';
-import { evaluateRules } from '../src/rules/evaluate.ts';
-import { ciState, scoreChecks, signalChecks, type ScoreSignals } from '../src/score.ts';
+import type { RuleSources, SourceDoc } from '../src/rules/contributing.ts';
 import type { IssueSnapshot, PrSnapshot } from '../src/types.ts';
 
 /** One labelled PR in `eval/dataset.jsonl`. */
@@ -193,23 +189,14 @@ export function parseDataset(text: string): DatasetResult {
   return errors.length > 0 ? { ok: false, errors } : { ok: true, cases };
 }
 
-/** Runs every M0 check on a case and scores it, as the app will once wired up. */
+/** Runs every M0 check on a case and scores it, through the same `triagePr` the pipeline uses. */
 export function triage(c: EvalCase, policy: Policy = DEFAULT_POLICY): { readonly score: number; readonly priority: Priority } {
   const linkedIssues = c.pr.linkedIssues ?? extractLinkedIssues(c.pr, c.pr);
-  const pr: PrSnapshot = { ...c.pr, linkedIssues };
-  const sources: RuleSources = {
+  const ruleSources: RuleSources = {
     ...(c.contributing ? { contributing: c.contributing } : {}),
     ...(c.prTemplate ? { prTemplate: c.prTemplate } : {}),
   };
-  const signals: ScoreSignals = {
-    linkedIssues,
-    ...(c.issues.length > 0 ? { issueMatch: matchIssues(c.issues, pr.files).score } : {}),
-    tests: analyzeTests(pr.files),
-    churn: analyzeScope(pr.files).churn,
-    ci: ciState(pr.checks),
-    rules: evaluateRules(extractContributingRules(sources), pr),
-  };
-  const { score, priority } = scoreChecks(signalChecks(signals, policy), policy);
+  const { score, priority } = triagePr({ pr: { ...c.pr, linkedIssues }, issues: c.issues, ruleSources }, policy).score;
   return { score, priority };
 }
 
