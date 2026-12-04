@@ -51,8 +51,12 @@ const KNOWN_COMMANDS = new Set(
 const STEPS_LABEL = /^ {0,3}(?:#{1,6}[ \t]+|\*\*|__)?[ \t]*(?:steps?[ \t]+to[ \t]+reproduce|to[ \t]+reproduce|how[ \t]+to[ \t]+reproduce|reproduction|repro)\b/i;
 const HEADING_OR_LABEL = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(\*\*|__)[^*_].*\1:?[ \t]*$|(?:\*\*|__)?(?:expected|actual)\b)/i;
 const INLINE_CODE = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
-/** Controls (except tab and newline), bidi controls and invisible format characters. A ref holding one is dropped. */
-const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
+/**
+ * Controls (except tab and newline), format characters (bidi controls, zero-width and tag characters),
+ * line and paragraph separators, and every other default-ignorable code point (variation selectors,
+ * the combining grapheme joiner, Hangul fillers). They display as nothing, so a ref holding one is dropped.
+ */
+const UNSAFE = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 const TEST_PATTERNS: ReadonlyArray<{ framework: TestFramework; re: RegExp; id: (m: RegExpExecArray) => string }> = [
   { framework: 'pytest', re: /(?<![\w./\\-])((?:[\w.-]+[/\\])*[\w.-]+\.py(?:::[A-Za-z_]\w*)+(?:\[[^\]\s]{1,100}\])?)/g, id: (m) => m[1]! },
@@ -81,7 +85,7 @@ interface OpenFence {
  * `not ok` lines anywhere in the text. HTML comments are ignored. Nothing is executed.
  */
 export function extractRepro(text: string): ReproHints {
-  const input = text.length > MAX_REPRO_INPUT ? text.slice(0, MAX_REPRO_INPUT) : text;
+  const input = text.length > MAX_REPRO_INPUT ? withoutPartialLine(text.slice(0, MAX_REPRO_INPUT)) : text;
   const lines = input.replace(/<!--[\s\S]*?(?:-->|$)/g, (c) => c.replace(/[^\r\n]/g, ' ')).split(/\r?\n/);
   const commands: ReproCommand[] = [];
   const tests: FailingTestRef[] = [];
@@ -139,6 +143,8 @@ function blockCommands(fence: OpenFence): ReproCommand[] {
       const next = fence.lines[++i]!.text.trim();
       parts.push(heredoc === undefined ? next.replace(/^>[ \t]+/, '') : next);
     }
+    // A heredoc cut off by the end of the block is an incomplete command: drop it rather than run half a file.
+    if (heredoc !== undefined && (parts.length === 1 || parts[parts.length - 1] !== heredoc)) continue;
     out.push({ command: parts.join('\n'), source: 'shell-block', line: first.line });
   }
   return out;
@@ -189,6 +195,11 @@ function withoutDirective(name: string): string {
 function closesFence(raw: string, run: string): boolean {
   const close = FENCE.exec(raw);
   return close !== null && close[1]![0] === run[0] && close[1]!.length >= run.length && close[2]!.trim() === '';
+}
+
+/** Drops the text after the last line break: when input is cut at the cap, its last line is incomplete. */
+function withoutPartialLine(text: string): string {
+  return text.slice(0, text.lastIndexOf('\n') + 1);
 }
 
 /** Keeps the first item for each key. */
