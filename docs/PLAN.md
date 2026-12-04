@@ -26,7 +26,7 @@ MVP (launch 29 Jan 2027):
 4. **Tests signal:** did tests change or get added; were tests deleted or skipped (`.skip`, `@pytest.mark.skip`, `xit`).
 5. **CONTRIBUTING rules:** parse CONTRIBUTING.md and the PR template into checkable rules (issue required, tests required, sign-off, changelog entry, single topic), plus rules in `.proof.yml`.
 6. **CI status:** read check runs and statuses for the head commit.
-7. **Reproduction (opt-in):** if the issue contains a failing test or repro command and the repo opts in, run it on the base and head commits in a sandbox (the repo's own Actions runner by default) and record before/after.
+7. **Reproduction (opt-in):** if the issue contains a failing test or repro command and the repo opts in, run it on the base and head commits in a sandbox (the repo's own Actions runner by default) and record before/after. `src/extract/repro.ts` finds the commands (shell code fences and inline code under "Steps to reproduce") and failing test ids (pytest, Go, Jest, Vitest, JUnit, TAP); they are untrusted text and only ever run inside the sandbox.
 8. **AI summary:** what the change actually does versus what the description says, with quoted lines as evidence; the PR text is always passed as untrusted data.
 9. **Priority:** `review-now`, `needs-info`, `low-evidence`, from a transparent, documented score; labels applied per policy.
 10. **Evidence card:** one sticky comment, updated in place, plus an optional check run.
