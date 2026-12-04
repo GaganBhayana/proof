@@ -128,7 +128,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 ## M2 Reproduce and AI summary (target 29 Jan 2027)
 
 ### PR-017 Repro command extraction
-- Status: review (PR #13)
+- Status: done (PR #13)
 - Size: S
 - Depends on: PR-002
 - Goal: find repro commands and failing test names in issue text (fenced shell blocks, "steps to reproduce" lists, test IDs).
