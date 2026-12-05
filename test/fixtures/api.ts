@@ -78,17 +78,19 @@ export function checkRunPages(): Record<string, any>[] {
   ];
 }
 
-/** `GET .../commits/{head}/status`. */
-export function combinedStatus(): Record<string, any> {
-  return {
-    state: 'failure',
-    sha: HEAD_SHA,
-    total_count: 2,
-    statuses: [
-      { context: 'ci/circleci', state: 'success', description: 'Your tests passed' },
-      { context: 'coverage', state: 'error', description: 'Upload failed' },
-    ],
-  };
+/** One page of `GET .../commits/{head}/status` (combined status; its `statuses` are paged). */
+export function statusPages(): Record<string, any>[] {
+  return [
+    {
+      state: 'failure',
+      sha: HEAD_SHA,
+      total_count: 2,
+      statuses: [
+        { context: 'ci/circleci', state: 'success', description: 'Your tests passed' },
+        { context: 'coverage', state: 'error', description: 'Upload failed' },
+      ],
+    },
+  ];
 }
 
 /** `GET /repos/acme/widgets/issues/12`. */

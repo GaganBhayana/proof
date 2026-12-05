@@ -2,12 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_CHECKS, MAX_COMMITS, MAX_CONTENT_BYTES, MAX_FILES, mapFileContent, mapIssue, mapPullRequest, type PullPayloads } from './map.ts';
 import type { StepResult } from '../pipeline.ts';
-import { BASE_SHA, checkRunPages, combinedStatus, commitPages, contentPayload, filePages, HEAD_SHA, issuePayload, pullPayload } from '../../test/fixtures/api.ts';
+import { BASE_SHA, checkRunPages, commitPages, contentPayload, filePages, HEAD_SHA, issuePayload, pullPayload, statusPages } from '../../test/fixtures/api.ts';
 
 const REPO = { owner: 'acme', repo: 'widgets' };
 
 function payloads(overrides: Partial<PullPayloads> = {}): PullPayloads {
-  return { repo: REPO, pull: pullPayload(), filePages: filePages(), commitPages: commitPages(), checkRunPages: checkRunPages(), combinedStatus: combinedStatus(), ...overrides };
+  return { repo: REPO, number: 42, pull: pullPayload(), filePages: filePages(), commitPages: commitPages(), checkRunPages: checkRunPages(), statusPages: statusPages(), ...overrides };
 }
 
 function value<T>(result: StepResult<T>): T {
@@ -62,6 +62,24 @@ describe('mapPullRequest', () => {
     ]);
   });
 
+  it('joins status pages in order and maps every status state', () => {
+    const page = (statuses: object[]) => ({ state: 'pending', total_count: 4, statuses });
+    const pr = value(
+      mapPullRequest(
+        payloads({
+          checkRunPages: [{ check_runs: [] }],
+          statusPages: [page([{ context: 'a', state: 'success' }, { context: 'b', state: 'pending' }]), page([{ context: 'c', state: 'failure' }, { context: 'd', state: 'error' }])],
+        }),
+      ),
+    );
+    assert.deepEqual(pr.checks, [
+      { name: 'a', conclusion: 'success' },
+      { name: 'b', conclusion: 'pending' },
+      { name: 'c', conclusion: 'failure' },
+      { name: 'd', conclusion: 'failure' },
+    ]);
+  });
+
   it('reads stale and unknown check conclusions as neutral, and a completed run without one as pending', () => {
     const runs = [
       { name: 'old', status: 'completed', conclusion: 'stale' },
@@ -69,7 +87,8 @@ describe('mapPullRequest', () => {
       { name: 'odd', status: 'completed', conclusion: null },
       { name: 'queued', status: 'queued' },
     ];
-    const pr = value(mapPullRequest(payloads({ checkRunPages: [{ check_runs: runs }], combinedStatus: undefined })));
+    const { statusPages: _notFetched, ...withoutStatuses } = payloads({ checkRunPages: [{ check_runs: runs }] });
+    const pr = value(mapPullRequest(withoutStatuses));
     assert.deepEqual(
       pr.checks.map((c) => c.conclusion),
       ['neutral', 'neutral', 'pending', 'pending'],
@@ -78,7 +97,7 @@ describe('mapPullRequest', () => {
 
   it('handles an empty body, no files, no commits and no checks', () => {
     const pull = { ...pullPayload(), body: null, labels: [] };
-    const pr = value(mapPullRequest(payloads({ pull, filePages: [[]], commitPages: [], checkRunPages: [{ check_runs: [] }], combinedStatus: { statuses: [] } })));
+    const pr = value(mapPullRequest(payloads({ pull, filePages: [[]], commitPages: [], checkRunPages: [{ check_runs: [] }], statusPages: [{ statuses: [] }] })));
     assert.equal(pr.body, '');
     assert.deepEqual([pr.files, pr.commitMessages, pr.checks, pr.linkedIssues], [[], [], [], []]);
   });
@@ -86,6 +105,10 @@ describe('mapPullRequest', () => {
   it('matches the base repository case-insensitively and rejects a different one', () => {
     assert.equal(mapPullRequest(payloads({ repo: { owner: 'ACME', repo: 'Widgets' } })).ok, true);
     assert.match(error(mapPullRequest(payloads({ repo: { owner: 'acme', repo: 'gadgets' } }))), /pull\.base\.repo\.full_name does not match/);
+  });
+
+  it('rejects a response for a different pull request', () => {
+    assert.match(error(mapPullRequest(payloads({ number: 43 }))), /pull\.number is not the pull request that was asked for/);
   });
 
   describe('author', () => {
@@ -155,8 +178,9 @@ describe('mapPullRequest', () => {
       [{ commitPages: [[{ commit: { message: null } }]] }, /commits\[0\]\.commit\.message must be a string, got null/],
       [{ checkRunPages: [[]] }, /checkRuns page 1 must be an object, got an array/],
       [{ checkRunPages: [{ check_runs: [{ name: 'x', status: 'completed', conclusion: 1 }] }] }, /checkRuns\[0\]\.conclusion must be a string or null/],
-      [{ combinedStatus: { statuses: [{ context: secretish, state: secretish }] } }, /status\.statuses\[0\]\.state must be one of/],
-      [{ combinedStatus: { statuses: [{ context: 'x', state: 'toString' }] } }, /status\.statuses\[0\]\.state must be one of/],
+      [{ statusPages: [{ statuses: [{ context: secretish, state: secretish }] }] }, /statuses\[0\]\.state must be one of/],
+      [{ statusPages: [{ statuses: [{ context: 'x', state: 'toString' }] }] }, /statuses\[0\]\.state must be one of/],
+      [{ statusPages: [{ statuses: [] }, []] }, /status page 2 must be an object, got an array/],
     ];
     for (const [overrides, pattern] of cases) {
       const message = error(mapPullRequest(payloads(overrides)));
@@ -229,6 +253,11 @@ describe('mapFileContent', () => {
 
   it('rejects text that is not base64 or decodes past the size cap', () => {
     assert.match(error(mapFileContent({ ...contentPayload(''), content: 'aGk=<script>' })), /content\.content is not base64/);
+    // Node stops decoding at the first `=`, so padding in the middle would silently cut the file.
+    for (const content of ['YQ==YWJj', 'Y=Q=', 'YWJjZA=\n=YQ==', 'YWJ']) {
+      assert.match(error(mapFileContent({ ...contentPayload(''), content })), /content\.content is not base64/, content);
+    }
+    assert.equal(value(mapFileContent({ ...contentPayload(''), content: 'YWJjZA==\n' })).text, 'abcd', 'padding before a final line break is fine');
     const big = Buffer.alloc(MAX_CONTENT_BYTES + 3, 0x61).toString('base64');
     assert.match(error(mapFileContent({ ...contentPayload(''), content: big })), /is over 1000000 bytes/);
     assert.match(error(mapFileContent({ ...contentPayload(''), content: 'A'.repeat(2 * MAX_CONTENT_BYTES + 1) })), /is over 1000000 bytes/);

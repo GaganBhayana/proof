@@ -20,6 +20,8 @@ export interface RepoRef {
 export interface PullPayloads {
   /** The repository the event came from; the PR's base repository must match it. */
   readonly repo: RepoRef;
+  /** The PR number that was requested; the payload's number must match it. */
+  readonly number: number;
   /** `GET /repos/{owner}/{repo}/pulls/{number}`. */
   readonly pull: unknown;
   /** Pages of `GET .../pulls/{number}/files`; each page is an array. */
@@ -28,8 +30,11 @@ export interface PullPayloads {
   readonly commitPages: readonly unknown[];
   /** Pages of `GET .../commits/{head_sha}/check-runs`; each page has a `check_runs` array. */
   readonly checkRunPages: readonly unknown[];
-  /** `GET .../commits/{head_sha}/status` (combined commit status), when fetched. */
-  readonly combinedStatus?: unknown;
+  /**
+   * Pages of `GET .../commits/{head_sha}/status` (combined commit status), when fetched; each
+   * page has a `statuses` array. GitHub pages the statuses like the other list endpoints.
+   */
+  readonly statusPages?: readonly unknown[];
   /**
    * How many PRs the author has opened in this repository, this one included, when known
    * (for example from a search). Without it, first-time status falls back to `author_association`.
@@ -51,7 +56,8 @@ const FILE_STATUSES: readonly PrFile['status'][] = ['added', 'modified', 'remove
 const CONCLUSIONS: readonly CheckOutcome['conclusion'][] = ['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required'];
 const STATUS_STATES: Readonly<Record<string, CheckOutcome['conclusion']>> = { success: 'success', failure: 'failure', error: 'failure', pending: 'pending' };
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const BASE64 = /^[A-Za-z0-9+/=\r\n]*$/;
+/** Base64 with optional line breaks; padding only at the end, since Node stops decoding at the first `=`. */
+const BASE64 = /^[A-Za-z0-9+/\r\n]*(?:=[\r\n]*){0,2}$/;
 
 /**
  * Builds a {@link PrSnapshot} from the PR, its files, commits and CI results.
@@ -71,11 +77,13 @@ export function mapPullRequest(payloads: PullPayloads): StepResult<PrSnapshot> {
     const title = text(pull['title'], 'pull.title');
     const body = optionalText(pull['body'], 'pull.body');
     const labels = list(pull['labels'], 'pull.labels').map((label, i) => labelName(label, `pull.labels[${i}]`));
+    const number = issueNumber(pull['number'], 'pull.number');
+    if (number !== payloads.number) invalid('pull.number', 'is not the pull request that was asked for');
     const linkedIssues: LinkedIssueRef[] = extractLinkedIssues({ title, body }, { owner, repo });
     return {
       owner,
       repo,
-      number: issueNumber(pull['number'], 'pull.number'),
+      number,
       title,
       body,
       author: author(pull, payloads.authorPrCount),
@@ -84,7 +92,7 @@ export function mapPullRequest(payloads: PullPayloads): StepResult<PrSnapshot> {
       files: pages(payloads.filePages, 'files', (page, path) => list(page, path)).slice(0, MAX_FILES).map((f, i) => file(f, `files[${i}]`)),
       labels,
       linkedIssues,
-      checks: checkOutcomes(payloads.checkRunPages, payloads.combinedStatus),
+      checks: checkOutcomes(payloads.checkRunPages, payloads.statusPages),
       commitMessages: pages(payloads.commitPages, 'commits', (page, path) => list(page, path))
         .slice(0, MAX_COMMITS)
         .map((c, i) => text(record(record(c, `commits[${i}]`)['commit'], `commits[${i}].commit`)['message'], `commits[${i}].commit.message`)),
@@ -131,7 +139,7 @@ export function mapFileContent(payload: unknown): StepResult<SourceDoc> {
     const encoded = text(content['content'], 'content.content');
     // Base64 with GitHub's line breaks is under twice the decoded size; reject far larger text before decoding.
     if (encoded.length > 2 * MAX_CONTENT_BYTES) invalid('content.content', `is over ${MAX_CONTENT_BYTES} bytes`);
-    if (!BASE64.test(encoded)) invalid('content.content', 'is not base64');
+    if (!BASE64.test(encoded) || encoded.replace(/[\r\n]/g, '').length % 4 !== 0) invalid('content.content', 'is not base64');
     const bytes = Buffer.from(encoded, 'base64');
     if (bytes.length > MAX_CONTENT_BYTES) invalid('content.content', `is over ${MAX_CONTENT_BYTES} bytes`);
     const decoded = new TextDecoder('utf-8').decode(bytes);
@@ -140,12 +148,12 @@ export function mapFileContent(payload: unknown): StepResult<SourceDoc> {
 }
 
 /**
- * Maps check runs and the combined commit status to {@link CheckOutcome}s, check runs first.
+ * Maps check runs and the combined commit status pages to {@link CheckOutcome}s, check runs first.
  * A check run that has not completed, or has no conclusion yet, is `pending`; GitHub's
  * `stale` and any conclusion it adds later are `neutral`. Status `error` counts as `failure`.
  * At most {@link MAX_CHECKS} outcomes are kept.
  */
-function checkOutcomes(checkRunPages: readonly unknown[], combinedStatus: unknown): CheckOutcome[] {
+function checkOutcomes(checkRunPages: readonly unknown[], statusPages: readonly unknown[] = []): CheckOutcome[] {
   const runs = pages(checkRunPages, 'checkRuns', (page, path) => list(record(page, path)['check_runs'], `${path}.check_runs`));
   const out: CheckOutcome[] = runs.map((r, i) => {
     const run = record(r, `checkRuns[${i}]`);
@@ -155,15 +163,14 @@ function checkOutcomes(checkRunPages: readonly unknown[], combinedStatus: unknow
     if (typeof conclusion !== 'string') invalid(`checkRuns[${i}].conclusion`, `must be a string or null, got ${kind(conclusion)}`);
     return { name, conclusion: CONCLUSIONS.find((c) => c === conclusion) ?? 'neutral' };
   });
-  if (combinedStatus !== undefined) {
-    list(record(combinedStatus, 'status')['statuses'], 'status.statuses').forEach((s, i) => {
-      const status = record(s, `status.statuses[${i}]`);
-      const state = text(status['state'], `status.statuses[${i}].state`);
-      const conclusion = Object.hasOwn(STATUS_STATES, state) ? STATUS_STATES[state] : undefined;
-      if (conclusion === undefined) invalid(`status.statuses[${i}].state`, 'must be one of success, failure, error, pending');
-      out.push({ name: text(status['context'], `status.statuses[${i}].context`), conclusion });
-    });
-  }
+  const statuses = pages(statusPages, 'status', (page, path) => list(record(page, path)['statuses'], `${path}.statuses`));
+  statuses.forEach((s, i) => {
+    const status = record(s, `statuses[${i}]`);
+    const state = text(status['state'], `statuses[${i}].state`);
+    const conclusion = Object.hasOwn(STATUS_STATES, state) ? STATUS_STATES[state] : undefined;
+    if (conclusion === undefined) invalid(`statuses[${i}].state`, 'must be one of success, failure, error, pending');
+    out.push({ name: text(status['context'], `statuses[${i}].context`), conclusion });
+  });
   return out.slice(0, MAX_CHECKS);
 }
 
