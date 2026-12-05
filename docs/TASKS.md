@@ -98,7 +98,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: `npm install && npm run check` green in CI with the dependency.
 
 ### PR-013a Map GitHub API responses to snapshots
-- Status: review (PR #14)
+- Status: done (PR #14)
 - Size: M
 - Depends on: PR-012
 - Goal: `src/collect/map.ts` turns raw REST responses into PRoof types without I/O: the PR with its file, commit and check-run pages and combined status into a `PrSnapshot` (linked issues, author association, bot and first-time status), an issue into an `IssueSnapshot`, and a contents response into a `SourceDoc`. Malformed responses return a result naming the field, never echoing its untrusted value. (Split from PR-013 so this pure part does not wait for the forge-core tag in PR-012b.)
