@@ -97,11 +97,18 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Goal: add forge-core as a Git dependency on its v0.1.0 tag, and replace PRoof-local helpers that duplicate forge-core (for example the pipeline's `StepResult` type or evidence rendering) where that simplifies the code.
 - Acceptance: `npm install && npm run check` green in CI with the dependency.
 
+### PR-013a Map GitHub API responses to snapshots
+- Status: done (PR #14)
+- Size: M
+- Depends on: PR-012
+- Goal: `src/collect/map.ts` turns raw REST responses into PRoof types without I/O: the PR with its file, commit and check-run pages and combined status into a `PrSnapshot` (linked issues, author association, bot and first-time status), an issue into an `IssueSnapshot`, and a contents response into a `SourceDoc`. Malformed responses return a result naming the field, never echoing its untrusted value. (Split from PR-013 so this pure part does not wait for the forge-core tag in PR-012b.)
+- Acceptance: tests with recorded-style fixtures in `test/fixtures/api.ts` for each mapper, pagination, caps and malformed responses.
+
 ### PR-013 Collectors over the GitHub API
 - Status: todo
 - Size: M
-- Depends on: PR-012, PR-012b
-- Goal: `src/collect/` builds a `PrSnapshot` from the API: PR, files (paginated), linked issues, check runs, author association and first-time status, CONTRIBUTING.md and PR template.
+- Depends on: PR-012, PR-012b, PR-013a
+- Goal: `src/collect/` fetches the PR, files and commits (paginated), linked issues, check runs and statuses, the author's PR count for first-time status, CONTRIBUTING.md and the PR template through forge-core's GitHub client, and builds snapshots with the PR-013a mappers.
 - Acceptance: tests against forge-core's fake HTTP client with recorded fixtures.
 
 ### PR-014 Actions: sticky card, labels, check run
