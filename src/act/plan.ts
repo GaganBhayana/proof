@@ -5,8 +5,11 @@ import { DEFAULT_POLICY, PRIORITIES, type Policy, type Priority } from '../polic
 /** Name of the check run PRoof creates on the head commit. */
 export const CHECK_RUN_NAME = 'PRoof';
 
-/** GitHub's limit on a check run's `output.summary`, in characters. */
-export const MAX_CHECK_SUMMARY_LENGTH = 65_535;
+/**
+ * GitHub's limit on a check run's `output.summary`. The docs say 65,535 characters, but it
+ * has been seen enforced in bytes, so PRoof counts UTF-8 bytes, which fits either reading.
+ */
+export const MAX_CHECK_SUMMARY_BYTES = 65_535;
 
 /** Label changes that leave a PR with exactly one PRoof priority label. Names are as GitHub stores them. */
 export interface LabelPlan {
@@ -22,12 +25,13 @@ export interface CheckRunPlan {
   /** Always `neutral`: PRoof informs reviewers and never blocks a merge. */
   readonly conclusion: 'neutral';
   readonly title: string;
-  /** The evidence card without its hidden marker, cut on a line boundary to fit GitHub's limit. */
+  /** The evidence card without its hidden marker, cut on a line boundary to fit GitHub's limit in UTF-8 bytes. */
   readonly summary: string;
 }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const CUT_NOTE = '\n\n_The card was cut to fit the check run; the PR comment has all of it._\n';
+const CLOSE_DETAILS = '\n\n</details>';
 
 /**
  * Works out which labels to add and remove so the PR carries only the label for `priority`.
@@ -83,11 +87,33 @@ function withoutMarker(card: string): string {
   return card.startsWith(CARD_MARKER) ? card.slice(CARD_MARKER.length).replace(/^\n+/, '') : card;
 }
 
-/** Drops whole lines from the end until the text and a note fit; never splits a line or a surrogate pair. */
+/**
+ * Drops whole lines from the end until the text and a note fit in {@link MAX_CHECK_SUMMARY_BYTES}
+ * UTF-8 bytes; never splits a line or a character. A `<details>` block left open by the cut is
+ * closed first, so the note is not hidden inside it. The card writes `<details>` and
+ * `</details>` on lines of their own, and its untrusted text is HTML-escaped, so counting
+ * those lines is enough.
+ */
 function fitSummary(text: string): string {
-  if (text.length <= MAX_CHECK_SUMMARY_LENGTH) return text;
-  const room = MAX_CHECK_SUMMARY_LENGTH - CUT_NOTE.length;
-  const end = text.lastIndexOf('\n', room);
-  const kept = end > 0 ? text.slice(0, end).trimEnd() : '';
-  return kept === '' ? CUT_NOTE.trimStart() : kept + CUT_NOTE;
+  if (Buffer.byteLength(text, 'utf8') <= MAX_CHECK_SUMMARY_BYTES) return text;
+  const noteBytes = Buffer.byteLength(CUT_NOTE, 'utf8');
+  const closeBytes = Buffer.byteLength(CLOSE_DETAILS, 'utf8');
+  const lines = text.split('\n');
+  let bytes = -1; // no joining newline before the first line
+  let open = 0;
+  let keep = 0;
+  let keepOpen = 0;
+  for (const [i, line] of lines.entries()) {
+    bytes += 1 + Buffer.byteLength(line, 'utf8');
+    if (line === '<details>') open++;
+    else if (line === '</details>' && open > 0) open--;
+    if (bytes + open * closeBytes + noteBytes > MAX_CHECK_SUMMARY_BYTES) {
+      if (bytes > MAX_CHECK_SUMMARY_BYTES) break;
+      continue;
+    }
+    keep = i + 1;
+    keepOpen = open;
+  }
+  const kept = lines.slice(0, keep).join('\n').trimEnd();
+  return kept === '' ? CUT_NOTE.trimStart() : kept + CLOSE_DETAILS.repeat(keepOpen) + CUT_NOTE;
 }

@@ -4,7 +4,7 @@ import { CARD_MARKER, renderCard } from '../card.ts';
 import { DEFAULT_POLICY, type Policy } from '../policy.ts';
 import type { Score } from '../score.ts';
 import { makePr } from '../../test/fixtures/pr.ts';
-import { CHECK_RUN_NAME, MAX_CHECK_SUMMARY_LENGTH, planCheckRun, planLabels, planReportLabels, type CheckRunPlan } from './plan.ts';
+import { CHECK_RUN_NAME, MAX_CHECK_SUMMARY_BYTES, planCheckRun, planLabels, planReportLabels, type CheckRunPlan } from './plan.ts';
 
 const CUSTOM: Policy['labels'] = { 'review-now': 'ready', 'needs-info': 'Waiting on author', 'low-evidence': 'triage' };
 const score = (priority: Score['priority'], value: number): Score => ({ score: value, priority, raw: value, breakdown: [] });
@@ -99,20 +99,49 @@ describe('planCheckRun', () => {
     const line = 'x'.repeat(99);
     const big = `${CARD_MARKER}\n\n${Array.from({ length: 1000 }, (_, i) => `${i} ${line}`).join('\n')}\n`;
     const run = plan(planCheckRun({ pr: makePr(), score: s, card: big }));
-    assert.ok(run.summary.length <= MAX_CHECK_SUMMARY_LENGTH, String(run.summary.length));
+    assert.ok(run.summary.length <= MAX_CHECK_SUMMARY_BYTES, String(run.summary.length));
     assert.match(run.summary, /\n\n_The card was cut to fit the check run; the PR comment has all of it\._\n$/);
     const kept = run.summary.split('\n\n_The card')[0]?.split('\n') ?? [];
     assert.ok(kept.length > 600);
     for (const [i, text] of kept.entries()) assert.equal(text, `${i} ${line}`);
   });
 
+  it('closes the check details block before the note when a real card is cut', () => {
+    const checks = Array.from({ length: 150 }, (_, i) => ({
+      id: `rules.r${i}`,
+      passed: false,
+      points: 0,
+      message: '規則を守る '.repeat(40),
+      evidence: Array.from({ length: 5 }, () => ({ note: 'ノート'.repeat(60), file: 'src/ファイル.ts' })),
+    }));
+    const low = { score: 40, priority: 'low-evidence' as const, raw: 40, breakdown: [{ id: 'rules', points: 0, message: 'project rules' }] };
+    const real = renderCard({ score: low, checks, headSha: 'b'.repeat(40) });
+    assert.ok(Buffer.byteLength(real) > 3 * MAX_CHECK_SUMMARY_BYTES);
+    const run = plan(planCheckRun({ pr: makePr(), score: low, card: real }));
+    assert.ok(Buffer.byteLength(run.summary) <= MAX_CHECK_SUMMARY_BYTES, String(Buffer.byteLength(run.summary)));
+    assert.equal(run.summary.match(/^<details>$/gm)?.length, 1);
+    assert.equal(run.summary.match(/^<\/details>$/gm)?.length, 1);
+    assert.match(run.summary, /<\/details>\n\n_The card was cut to fit the check run; the PR comment has all of it\._\n$/);
+    assert.ok(run.summary.startsWith(`### ${run.title}`));
+  });
+
+  it('counts UTF-8 bytes, not UTF-16 units, against the limit', () => {
+    const line = '✅'.repeat(99);
+    const wide = `${CARD_MARKER}\n\n${Array.from({ length: 400 }, () => line).join('\n')}\n`;
+    assert.ok(wide.length < MAX_CHECK_SUMMARY_BYTES);
+    const run = plan(planCheckRun({ pr: makePr(), score: s, card: wide }));
+    assert.ok(Buffer.byteLength(run.summary) <= MAX_CHECK_SUMMARY_BYTES);
+    assert.match(run.summary, /_The card was cut/);
+    assert.ok(!run.summary.includes('</details>'));
+  });
+
   it('keeps a card that is exactly at the limit whole', () => {
-    const body = 'y'.repeat(MAX_CHECK_SUMMARY_LENGTH);
+    const body = 'y'.repeat(MAX_CHECK_SUMMARY_BYTES);
     assert.equal(plan(planCheckRun({ pr: makePr(), score: s, card: `${CARD_MARKER}\n\n${body}` })).summary, body);
   });
 
   it('falls back to just the note when the first line alone is too long', () => {
-    const run = plan(planCheckRun({ pr: makePr(), score: s, card: 'z'.repeat(MAX_CHECK_SUMMARY_LENGTH + 1) }));
+    const run = plan(planCheckRun({ pr: makePr(), score: s, card: 'z'.repeat(MAX_CHECK_SUMMARY_BYTES + 1) }));
     assert.equal(run.summary, '_The card was cut to fit the check run; the PR comment has all of it._\n');
   });
 });
