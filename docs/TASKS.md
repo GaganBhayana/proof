@@ -111,11 +111,18 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Goal: `src/collect/` fetches the PR, files and commits (paginated), linked issues, check runs and statuses, the author's PR count for first-time status, CONTRIBUTING.md and the PR template through forge-core's GitHub client, and builds snapshots with the PR-013a mappers.
 - Acceptance: tests against forge-core's fake HTTP client with recorded fixtures.
 
+### PR-014a Plan label changes and the check run
+- Status: done (PR #15)
+- Size: S
+- Depends on: PR-012
+- Goal: `src/act/plan.ts` works out, without I/O, which priority labels to add and remove (stale ones from the policy or the default `proof: …` names, compared without case, other labels untouched) and the neutral check run payload (card headline as title, card without its marker as summary, cut on a line boundary to GitHub's 65,535 limit, counted in UTF-8 bytes, with an open `<details>` closed, head SHA checked). (Split from PR-014 so the pure part does not wait for the forge-core tag in PR-012b.)
+- Acceptance: tests for first run, re-run, label change, renamed labels, case differences and an oversized card.
+
 ### PR-014 Actions: sticky card, labels, check run
 - Status: todo
 - Size: S
-- Depends on: PR-013
-- Goal: `src/act/` posts or updates the card, syncs priority labels (removing stale ones), and creates a neutral check run with the summary.
+- Depends on: PR-013, PR-014a
+- Goal: `src/act/` posts or updates the card, syncs priority labels (removing stale ones), and creates a neutral check run with the summary, applying the PR-014a plans through forge-core's GitHub client.
 - Acceptance: tests for first run, re-run and label change.
 
 ### PR-015 App entry and `/proof recheck`

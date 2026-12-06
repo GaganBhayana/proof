@@ -63,7 +63,7 @@ GitHub webhook ──► forge-core app server ──► queue ──► PRoof p
 ```
 
 - Pure logic lives in `src/checks/`, `src/rules/`, `src/score/` and `src/card/`, with no I/O, so it is fully unit-tested offline.
-- I/O lives in `src/collect/` and `src/act/`, built on forge-core's GitHub client. `src/collect/map.ts` turns raw REST responses into snapshots with no I/O and checks their shape first, since every string in them is untrusted; errors name the field, never its value.
+- I/O lives in `src/collect/` and `src/act/`, built on forge-core's GitHub client. `src/collect/map.ts` turns raw REST responses into snapshots with no I/O and checks their shape first, since every string in them is untrusted; errors name the field, never its value. `src/act/plan.ts` likewise decides, with no I/O, which priority labels to add or remove and what the neutral check run says, so the actions only apply a plan.
 - `src/pipeline.ts` ties the layers together: it takes collectors and actions as interfaces, runs checks → score → card, and hands one report to every action in order, so the whole flow is tested with fakes. Linked issues fetched per PR are capped, because the links come from the untrusted PR body.
 - `src/action/` packages the same pipeline as a GitHub Action for repos that don't want the hosted app.
 

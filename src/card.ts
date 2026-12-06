@@ -49,7 +49,7 @@ export function renderCard(input: CardInput): string {
   const badge = BADGES[score.priority];
   const parts = [
     CARD_MARKER,
-    `### PRoof · ${badge.icon} ${badge.label} · score ${score.score}/100`,
+    `### ${cardHeadline(score)}`,
     badge.summary,
     breakdownTable(score),
     detailsSection(shown),
@@ -57,6 +57,12 @@ export function renderCard(input: CardInput): string {
     footer(input.headSha),
   ];
   return parts.filter((part) => part !== '').join('\n\n') + '\n';
+}
+
+/** The card's one-line headline, such as `PRoof · 🟢 Review now · score 82/100`. Also used as the check run title. */
+export function cardHeadline(score: Pick<Score, 'priority' | 'score'>): string {
+  const badge = BADGES[score.priority];
+  return `PRoof · ${badge.icon} ${badge.label} · score ${score.score}/100`;
 }
 
 /** Checks that count toward the score: those in the breakdown, plus every `rules.` result when the rules line is there. */
