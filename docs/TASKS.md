@@ -91,7 +91,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: pipeline test with fake collectors produces a card.
 
 ### PR-012b Depend on forge-core v0.1.0
-- Status: blocked: waiting for the forge-core v0.1.0 tag (FC-013)
+- Status: blocked: waiting for the forge-core v0.1.0 tag (FC-013 is merged; the tag has to be pushed by the owner)
 - Size: S
 - Depends on: PR-012; external: forge-core FC-013 (the forge-core v0.1.0 tag must exist)
 - Goal: add forge-core as a Git dependency on its v0.1.0 tag, and replace PRoof-local helpers that duplicate forge-core (for example the pipeline's `StepResult` type or evidence rendering) where that simplifies the code.
@@ -125,10 +125,17 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Goal: `src/act/` posts or updates the card, syncs priority labels (removing stale ones), and creates a neutral check run with the summary, applying the PR-014a plans through forge-core's GitHub client.
 - Acceptance: tests for first run, re-run and label change.
 
+### PR-015a Parse the `/proof recheck` command
+- Status: todo
+- Size: S
+- Depends on: PR-012
+- Goal: `src/commands.ts` with `parseCommand(commentBody)` that finds `/proof recheck` only as the first word of a line outside fenced code, inline code and `>` quotes, ignores case and trailing spaces, and returns `null` for anything else (including `/proof recheck-all` and the command inside an HTML comment). A `canRecheck(permission)` helper allows `admin`, `maintain` and `write` only. (Split from PR-015 so the pure part does not wait for the forge-core tag in PR-012b.)
+- Acceptance: table-driven tests for each accepted and ignored form, CRLF bodies, a 64 KiB body and every permission level.
+
 ### PR-015 App entry and `/proof recheck`
 - Status: todo
 - Size: M
-- Depends on: PR-014
+- Depends on: PR-014, PR-015a
 - Goal: `src/app.ts` wires forge-core's app server to the pipeline for PR events and the recheck comment command (only from users with write access).
 - Acceptance: integration test with a signed fixture.
 
@@ -168,3 +175,19 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Depends on: PR-016
 - Goal: `docs/` pages: quick start, policy reference, scoring model, FAQ on fairness; README badges and screenshots placeholders.
 - Acceptance: links checked by a small script in CI.
+
+### PR-021 Grow the eval set to 40 cases and report against the launch bar
+- Status: todo
+- Size: M
+- Depends on: PR-011
+- Goal: add 20 cases to `eval/dataset.jsonl` (at least 10 from first-time human contributors, including small typo and docs fixes with no linked issue, plus AI-style PRs with unrelated churn or deleted tests), each with a `note` saying why it has its expected priority. `npm run eval` gains a "Launch bar" section that prints pass or fail for first-time false positives under 2% and `review-now` precision above 80%. If the bar fails, record the gap and the weight changes worth trying in `docs/PLAN.md`; do not change weights in this task.
+- Acceptance: the harness test loads all 40 cases; a test covers the launch-bar section for a passing and a failing result.
+
+## M3 After launch (Feb–Mar 2027)
+
+### PR-022 Provenance signals from commit trailers
+- Status: todo
+- Size: S
+- Depends on: PR-013a
+- Goal: `src/checks/provenance.ts` reads `Co-Authored-By` and `Generated-By`-style trailers from the PR's commits (only the trailer block at the end of each message) and reports which known coding agents are named, as an informational check shown on the card. It scores 0 points: PRoof never judges a PR by being AI-written alone. Agent names live in one list in the same file.
+- Acceptance: tests for one and several agents, trailers in the message body (ignored), mixed case, a human co-author, no commits, and a test that the score is unchanged with and without the check.
