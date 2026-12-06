@@ -112,7 +112,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests against forge-core's fake HTTP client with recorded fixtures.
 
 ### PR-014a Plan label changes and the check run
-- Status: review
+- Status: review (PR #15)
 - Size: S
 - Depends on: PR-012
 - Goal: `src/act/plan.ts` works out, without I/O, which priority labels to add and remove (stale ones from the policy or the default `proof: …` names, compared without case, other labels untouched) and the neutral check run payload (card headline as title, card without its marker as summary, cut on a line boundary to GitHub's 65,535-character limit, head SHA checked). (Split from PR-014 so the pure part does not wait for the forge-core tag in PR-012b.)
