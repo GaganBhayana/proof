@@ -91,7 +91,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: pipeline test with fake collectors produces a card.
 
 ### PR-012b Depend on forge-core v0.1.0
-- Status: blocked: waiting for the forge-core v0.1.0 tag (FC-013 is merged; the tag has to be pushed by the owner)
+- Status: todo
 - Size: S
 - Depends on: PR-012; external: forge-core FC-013 (the forge-core v0.1.0 tag must exist)
 - Goal: add forge-core as a Git dependency on its v0.1.0 tag, and replace PRoof-local helpers that duplicate forge-core (for example the pipeline's `StepResult` type or evidence rendering) where that simplifies the code.
