@@ -27,7 +27,12 @@ describe('forge-core dependency', () => {
 
   it('resolves to the built package at the pinned version', () => {
     const tag = pinnedTag();
-    assert.equal(`v${FORGE_CORE_VERSION}`, tag);
+    assert.equal(
+      `v${FORGE_CORE_VERSION}`,
+      tag,
+      `node_modules/forge-core is v${FORGE_CORE_VERSION} but package.json pins ${tag}: run npm install, ` +
+        'or remove node_modules/forge-core and rerun the offline setup in CLAUDE.md',
+    );
     const resolved = createRequire(import.meta.url).resolve('forge-core/package.json');
     assert.match(resolved, /node_modules[\\/]forge-core[\\/]package\.json$/);
     assert.match(import.meta.resolve('forge-core'), /\/node_modules\/forge-core\/dist\/index\.js$/);
@@ -35,8 +40,10 @@ describe('forge-core dependency', () => {
 
   it('matches the tag the offline setup in CLAUDE.md builds', () => {
     const claude = readFileSync(new URL('CLAUDE.md', root), 'utf8');
-    const branches = [...claude.matchAll(/--branch (\S+) https:\/\/github\.com\/GaganBhayana\/forge-core\b/g)].map((m) => m[1]);
-    assert.deepEqual(branches, [pinnedTag()]);
+    const tags = [...claude.matchAll(/^FORGE_CORE_TAG=(\S+)$/gm)].map((m) => m[1]);
+    assert.deepEqual(tags, [pinnedTag()]);
+    const clones = [...claude.matchAll(/clone .*--branch (\S+) https:\/\/github\.com\/GaganBhayana\/forge-core\b/g)].map((m) => m[1]);
+    assert.deepEqual(clones, ['"$FORGE_CORE_TAG"'], 'the clone uses the tag variable');
   });
 
   it("makes StepResult forge-core's Result with a string error", () => {
