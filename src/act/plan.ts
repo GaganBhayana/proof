@@ -1,3 +1,4 @@
+import { err, ok } from 'forge-core';
 import { CARD_MARKER, cardHeadline } from '../card.ts';
 import type { StepResult, TriageReport } from '../pipeline.ts';
 import { DEFAULT_POLICY, PRIORITIES, type Policy, type Priority } from '../policy.ts';
@@ -69,18 +70,15 @@ export function planReportLabels(report: Pick<TriageReport, 'pr' | 'score' | 'po
  */
 export function planCheckRun(report: Pick<TriageReport, 'pr' | 'score' | 'card'>): StepResult<CheckRunPlan> {
   const headSha = report.pr.headSha;
-  if (!SHA.test(headSha)) return { ok: false, error: 'the PR head SHA is not a full commit SHA' };
-  return {
-    ok: true,
-    value: {
-      name: CHECK_RUN_NAME,
-      headSha: headSha.toLowerCase(),
-      status: 'completed',
-      conclusion: 'neutral',
-      title: cardHeadline(report.score),
-      summary: fitSummary(withoutMarker(report.card)),
-    },
-  };
+  if (!SHA.test(headSha)) return err('the PR head SHA is not a full commit SHA');
+  return ok({
+    name: CHECK_RUN_NAME,
+    headSha: headSha.toLowerCase(),
+    status: 'completed',
+    conclusion: 'neutral',
+    title: cardHeadline(report.score),
+    summary: fitSummary(withoutMarker(report.card)),
+  });
 }
 
 function withoutMarker(card: string): string {

@@ -1,3 +1,4 @@
+import { err, ok, type Result } from 'forge-core';
 import { renderCard } from './card.ts';
 import { matchIssues } from './checks/match.ts';
 import { analyzeScope } from './checks/scope.ts';
@@ -9,10 +10,12 @@ import { ciState, scoreChecks, signalChecks, type Score, type ScoreSignals } fro
 import type { CheckResult, IssueSnapshot, LinkedIssueRef, PrSnapshot } from './types.ts';
 
 /**
- * Outcome of one I/O step: a value, or a plain-language error. The error text usually comes
- * from an API response or an exception, so treat it as untrusted and escape it before rendering.
+ * Outcome of one I/O step: a value, or a plain-language error. It is forge-core's `Result`
+ * with a string error, so forge-core's `ok`, `err` and helpers work on it. The error text
+ * usually comes from an API response or an exception, so treat it as untrusted and escape
+ * it before rendering.
  */
-export type StepResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
+export type StepResult<T> = Result<T, string>;
 
 /**
  * Gathers the inputs for one PR. Each method returns a result object for expected
@@ -138,7 +141,7 @@ export function issuesToFetch(refs: readonly LinkedIssueRef[]): LinkedIssueRef[]
 type Collected<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: PipelineResult };
 
 /** Stands in for a collector that is not called. */
-const notCalled = async <T>(value: T): Promise<Collected<T>> => ({ ok: true, value });
+const notCalled = async <T>(value: T): Promise<Collected<T>> => ok(value);
 
 /** Calls one collector, turning an error result or a rejection into a failure that names it. */
 async function collect<T>(name: CollectorName, call: () => Promise<StepResult<T>>): Promise<Collected<T>> {
@@ -156,6 +159,6 @@ async function settle<T>(step: () => Promise<StepResult<T>>): Promise<StepResult
   try {
     return await step();
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return err(error instanceof Error ? error.message : String(error));
   }
 }

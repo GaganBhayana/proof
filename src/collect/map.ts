@@ -1,3 +1,4 @@
+import { err, ok } from 'forge-core';
 import { extractLinkedIssues } from '../extract/links.ts';
 import type { StepResult } from '../pipeline.ts';
 import type { SourceDoc } from '../rules/contributing.ts';
@@ -225,9 +226,9 @@ function invalid(path: string, message: string): never {
 /** Runs a mapping, turning a malformed payload into an error result. Other errors are bugs and propagate. */
 function attempt<T>(map: () => T): StepResult<T> {
   try {
-    return { ok: true, value: map() };
+    return ok(map());
   } catch (error) {
-    if (error instanceof Invalid) return { ok: false, error: `Unexpected GitHub response: ${error.message}` };
+    if (error instanceof Invalid) return err(`Unexpected GitHub response: ${error.message}`);
     throw error;
   }
 }
