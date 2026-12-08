@@ -64,6 +64,31 @@ describe('createGitHubReader', () => {
     assert.equal(most, 1);
   });
 
+  it('resolves a relative next link against the page it came from', async () => {
+    const http = new FakeHttpClient([jsonResponse(200, [1], { link: '</items?page=2&per_page=100>; rel="next"' }), jsonResponse(200, [2])]);
+    const read = await createGitHubReader({ http, token: 't', clock: clock() }).list('/items', 5);
+    assert.deepEqual(read, { ok: true, value: { pages: [[1], [2]], truncated: false } });
+    assert.equal(http.requests[1]?.url, 'https://api.github.com/items?page=2&per_page=100');
+  });
+
+  it('refuses a next link that drops to http on the same host', async () => {
+    const http = new FakeHttpClient([jsonResponse(200, [1], { link: '<http://api.github.com/items?page=2>; rel="next"' })]);
+    const read = await createGitHubReader({ http, token: 't', clock: clock() }).list('/items', 5);
+    assert.ok(!read.ok);
+    assert.match(read.error.message, /another origin/);
+    assert.equal(http.requests.length, 1);
+  });
+
+  it('fails the whole list when a later page fails', async () => {
+    const http = new FakeHttpClient([
+      jsonResponse(200, [1], { link: '<https://api.github.com/items?page=2>; rel="next"' }),
+      jsonResponse(404, { message: 'Not Found' }),
+    ]);
+    const read = await createGitHubReader({ http, token: 't', clock: clock() }).list('/items', 5);
+    assert.ok(!read.ok);
+    assert.equal(read.error.code, 'NOT_FOUND');
+  });
+
   it('retries a server error, then succeeds', async () => {
     const http = new FakeHttpClient([jsonResponse(502, { message: 'Bad Gateway' }), jsonResponse(200, { ok: 1 })]);
     const read = await createGitHubReader({ http, token: 't', clock: clock() }).get('/x');

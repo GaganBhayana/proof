@@ -71,6 +71,15 @@ describe('collectRuleSources', () => {
     assert.equal(http.requests.length, 3);
   });
 
+  it('leaves out a listed file that is missing when read, and keeps the other', async () => {
+    const { collect } = setup({
+      [CONTENTS]: jsonResponse(200, folderListing('', ['CONTRIBUTING.md', 'PULL_REQUEST_TEMPLATE.md'])),
+      [`${CONTENTS}/PULL_REQUEST_TEMPLATE.md`]: jsonResponse(200, contentPayload('template', 'PULL_REQUEST_TEMPLATE.md')),
+    });
+    const read = await collect();
+    assert.deepEqual(read, { ok: true, value: { prTemplate: { path: 'PULL_REQUEST_TEMPLATE.md', text: 'template' } } });
+  });
+
   it('leaves out a file over the size limit without reading it', async () => {
     const { http, collect } = setup({ [CONTENTS]: jsonResponse(200, folderListing('', ['CONTRIBUTING.md'], MAX_CONTENT_BYTES + 1)) });
     const read = await collect();
