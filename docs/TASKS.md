@@ -105,11 +105,18 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with recorded-style fixtures in `test/fixtures/api.ts` for each mapper, pagination, caps and malformed responses.
 
 ### PR-013 Collectors over the GitHub API
-- Status: todo
+- Status: done (PR #19)
 - Size: M
 - Depends on: PR-012, PR-012b, PR-013a
 - Goal: `src/collect/` fetches the PR, files and commits (paginated), linked issues, check runs and statuses, the author's PR count for first-time status, CONTRIBUTING.md and the PR template through forge-core's GitHub client, and builds snapshots with the PR-013a mappers.
 - Acceptance: tests against forge-core's fake HTTP client with recorded fixtures.
+
+### PR-013b Read `.proof.yml` from the base commit
+- Status: todo
+- Size: M
+- Depends on: PR-013, forge-core FC-019 in a released forge-core tag
+- Goal: `src/collect/policy.ts` reads `.proof.yml` at the PR's base commit through the PR-013 reader (`GET .../contents/.proof.yml?ref=<base sha>`), parses it with forge-core's YAML subset parser (FC-019, which forge-core's PLAN builds for `.proof.yml`; move the forge-core pin to the tag that ships it) rather than a second parser here, and plugs into `createGitHubCollectors` as its `policy` reader. A missing file gives `undefined` so the defaults apply; a parse error returns a result naming the line, never echoing its text; the file is size-capped like other contents. (Split from PR-013, whose collectors report no policy file until this lands.)
+- Acceptance: tests for a full policy file, a missing file, a parse error, anchors or other unsupported YAML rejected, and a file over the size limit.
 
 ### PR-014a Plan label changes and the check run
 - Status: done (PR #15)
