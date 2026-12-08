@@ -105,7 +105,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with recorded-style fixtures in `test/fixtures/api.ts` for each mapper, pagination, caps and malformed responses.
 
 ### PR-013 Collectors over the GitHub API
-- Status: review (PR #19)
+- Status: done (PR #19)
 - Size: M
 - Depends on: PR-012, PR-012b, PR-013a
 - Goal: `src/collect/` fetches the PR, files and commits (paginated), linked issues, check runs and statuses, the author's PR count for first-time status, CONTRIBUTING.md and the PR template through forge-core's GitHub client, and builds snapshots with the PR-013a mappers.
