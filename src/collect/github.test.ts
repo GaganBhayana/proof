@@ -47,6 +47,23 @@ describe('createGitHubReader', () => {
     assert.match(read.error.message, /another origin/);
   });
 
+  it('runs requests one at a time, even when callers run side by side', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const http = new FakeHttpClient(async (request) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      inFlight -= 1;
+      return request.url.endsWith('/fails') ? jsonResponse(500, { message: 'Server Error' }) : jsonResponse(200, [1]);
+    });
+    const reader = createGitHubReader({ http, token: 't', clock: clock(), maxAttempts: 1 });
+    const reads = await Promise.all([reader.get('/a'), reader.get('/fails'), reader.list('/b', 2), reader.get('/c')]);
+    assert.deepEqual(reads.map((r) => r.ok), [true, false, true, true], 'a failed request does not block the queue');
+    assert.equal(http.requests.length, 4);
+    assert.equal(most, 1);
+  });
+
   it('retries a server error, then succeeds', async () => {
     const http = new FakeHttpClient([jsonResponse(502, { message: 'Bad Gateway' }), jsonResponse(200, { ok: 1 })]);
     const read = await createGitHubReader({ http, token: 't', clock: clock() }).get('/x');

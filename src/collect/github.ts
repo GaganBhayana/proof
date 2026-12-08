@@ -63,7 +63,8 @@ const API_VERSION = '2022-11-28';
  * Creates a {@link GitHubReader}. Failures are forge-core `ForgeError`s with the same codes as
  * its `GitHubRest` (404 is `NOT_FOUND`, rate limits `RATE_LIMITED`, 5xx `UPSTREAM`), and
  * retryable ones are retried with backoff. Pagination links to another origin are refused so
- * the token cannot leak.
+ * the token cannot leak. Requests run one at a time, as GitHub asks of integrations: each
+ * waits for the previous one (with its retries) to settle, even when callers run side by side.
  */
 export function createGitHubReader(options: GitHubReaderOptions): GitHubReader {
   const base = new URL(options.baseUrl ?? DEFAULT_BASE_URL);
@@ -80,7 +81,14 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader {
     ...(maxRetryAfterMs === undefined ? {} : { maxRetryAfterMs }),
   };
 
-  async function send(url: string, maxAttempts = options.maxAttempts ?? 3): Promise<Result<HttpResponse, ForgeError>> {
+  let queue: Promise<unknown> = Promise.resolve();
+  function send(url: string, maxAttempts = options.maxAttempts ?? 3): Promise<Result<HttpResponse, ForgeError>> {
+    const sent = queue.then(() => request(url, maxAttempts));
+    queue = sent.catch(() => undefined);
+    return sent;
+  }
+
+  async function request(url: string, maxAttempts: number): Promise<Result<HttpResponse, ForgeError>> {
     const where = describeTarget({ method: 'GET', url });
     return retry(async () => {
       const auth = await readToken(tokenSource, where);

@@ -27,8 +27,8 @@ export interface PullCollection {
 
 /**
  * Reads a PR and builds its snapshot with {@link mapPullRequest}: the PR, its files and commits,
- * then the check runs and combined status of the head commit, and the author's PR count. Requests
- * run one at a time, as GitHub asks of integrations. Any failed request or malformed response
+ * then the check runs and combined status of the head commit, and the author's PR count, one
+ * request at a time. Any failed request or malformed response
  * gives an error result; only the PR count is optional (see {@link countAuthorPrs}).
  */
 export async function collectPullRequest(reader: GitHubReader, repo: RepoRef, number: number): Promise<StepResult<PullCollection>> {
