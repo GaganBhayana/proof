@@ -10,7 +10,7 @@ import { describeTarget, type HttpClient, type HttpResponse } from 'forge-core/h
  */
 
 /** Query parameters added to a request URL. */
-export type Query = Readonly<Record<string, string | number>>;
+export type QueryParams = Readonly<Record<string, string | number>>;
 
 /** Options for {@link createGitHubReader}. */
 export interface GitHubReaderOptions extends BackoffOptions {
@@ -31,13 +31,13 @@ export interface GitHubReaderOptions extends BackoffOptions {
 
 /** Options for one {@link GitHubReader.get}. */
 export interface GetOptions {
-  readonly query?: Query;
+  readonly query?: QueryParams;
   /** Overrides the reader's attempts, for calls that should fail fast. */
   readonly maxAttempts?: number;
 }
 
 /** The pages a list call read, in order, and whether a `next` page was left unread. */
-export interface Pages {
+export interface ListedPages {
   readonly pages: readonly unknown[];
   readonly truncated: boolean;
 }
@@ -50,7 +50,7 @@ export interface GitHubReader {
    * A paged `GET` with `per_page=100`, following `Link: rel="next"` up to `maxPages` pages.
    * Stopping at the cap is not an error; the result says it was `truncated`.
    */
-  list(path: string, maxPages: number, query?: Query): Promise<Result<Pages, ForgeError>>;
+  list(path: string, maxPages: number, query?: QueryParams): Promise<Result<ListedPages, ForgeError>>;
 }
 
 /** The most items GitHub returns per page. */
@@ -153,7 +153,7 @@ export function repoPath(ref: { readonly owner: string; readonly repo: string },
   return ['', 'repos', ref.owner, ref.repo, ...segments].map((s) => encodeURIComponent(String(s))).join('/');
 }
 
-function withQuery(url: string, query: Query): string {
+function withQuery(url: string, query: QueryParams): string {
   const target = new URL(url);
   for (const [key, value] of Object.entries(query)) target.searchParams.set(key, String(value));
   return target.href;

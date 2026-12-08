@@ -1,15 +1,15 @@
 import { err, ok } from 'forge-core';
 import type { StepResult } from '../pipeline.ts';
 import type { PrSnapshot } from '../types.ts';
-import { describeError, PER_PAGE, repoPath, type GitHubReader, type Pages } from './github.ts';
+import { describeError, PER_PAGE, repoPath, type GitHubReader, type ListedPages } from './github.ts';
 import { MAX_CHECKS, MAX_COMMITS, MAX_FILES, mapPullRequest, type RepoRef } from './map.ts';
 
 /** Pages of files read: GitHub lists at most 3,000 files for a PR, 30 pages of 100. */
-export const FILE_PAGES = MAX_FILES / PER_PAGE;
+export const FILE_PAGES = Math.ceil(MAX_FILES / PER_PAGE);
 /** Pages of commits read: GitHub lists at most 250 commits for a PR. */
 export const COMMIT_PAGES = Math.ceil(MAX_COMMITS / PER_PAGE);
 /** Pages of check runs read for the head commit. */
-export const CHECK_RUN_PAGES = MAX_CHECKS / PER_PAGE;
+export const CHECK_RUN_PAGES = Math.ceil(MAX_CHECKS / PER_PAGE);
 /** Pages of the combined commit status read for the head commit. */
 export const STATUS_PAGES = 3;
 
@@ -101,7 +101,7 @@ export async function countAuthorPrs(reader: GitHubReader, repo: RepoRef, login:
   return onlyNumber === number ? 1 : 2;
 }
 
-async function readList(reader: GitHubReader, path: string, maxPages: number): Promise<StepResult<Pages>> {
+async function readList(reader: GitHubReader, path: string, maxPages: number): Promise<StepResult<ListedPages>> {
   const read = await reader.list(path, maxPages);
   return read.ok ? read : err(describeError(read.error));
 }
@@ -113,7 +113,7 @@ function declared(pull: unknown, field: string): number {
 }
 
 /** Items across pages that are arrays, or objects holding the array in `key`. */
-function items(read: Pages, key?: string): number {
+function items(read: ListedPages, key?: string): number {
   return read.pages.reduce<number>((sum, page) => {
     const list = key === undefined ? page : (page as Record<string, unknown>)[key];
     return sum + (Array.isArray(list) ? list.length : 0);
