@@ -110,3 +110,19 @@ export function contentPayload(text: string, path = 'CONTRIBUTING.md'): Record<s
   const encoded = Buffer.from(text, 'utf8').toString('base64').replace(/.{60}/g, '$&\n');
   return { type: 'file', encoding: 'base64', size: Buffer.byteLength(text), name: path.split('/').pop(), path, content: encoded, sha: '9'.repeat(40) };
 }
+
+/** `GET /search/issues?q=repo:acme/widgets is:pr author:…&per_page=1`, trimmed to one item. */
+export function searchPayload(totalCount: number, incomplete = false): Record<string, any> {
+  const items = totalCount === 0 ? [] : [{ number: 42, title: 'Fix crash when the config file is empty', pull_request: { url: 'https://api.github.com/repos/acme/widgets/pulls/42' } }];
+  return { total_count: totalCount, incomplete_results: incomplete, items };
+}
+
+/** `GET /repos/acme/widgets/contents/{folder}`: a folder listing of files (and `dir:` names as folders). */
+export function folderListing(folder: string, names: readonly string[], size = 512): Record<string, any>[] {
+  return names.map((entry) => {
+    const isDir = entry.startsWith('dir:');
+    const name = isDir ? entry.slice(4) : entry;
+    const path = folder === '' ? name : `${folder}/${name}`;
+    return { type: isDir ? 'dir' : 'file', name, path, size: isDir ? 0 : size, sha: '8'.repeat(40), url: `https://api.github.com/repos/acme/widgets/contents/${path}` };
+  });
+}
