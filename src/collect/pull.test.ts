@@ -67,6 +67,13 @@ describe('collectPullRequest', () => {
     }
   });
 
+  it('does not mark an author first-time when search has only indexed an earlier PR', async () => {
+    const { collect } = setup({ '/search/issues': jsonResponse(200, searchPayload(1, false, 7)) });
+    const read = value(await collect());
+    assert.equal(read.snapshot.author.isFirstTime, false);
+    assert.equal(read.firstTimeFrom, 'search');
+  });
+
   it('falls back to author_association when search fails, without retrying it', async () => {
     const limited = jsonResponse(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '60' });
     const pull = { ...pullPayload(), author_association: 'FIRST_TIME_CONTRIBUTOR' };
@@ -148,18 +155,27 @@ describe('collectPullRequest', () => {
 describe('countAuthorPrs', () => {
   const reader = (search: Route) => createGitHubReader({ http: fakeGitHub({ '/search/issues': search }), token: 't', clock: new FakeClock({ autoAdvance: true }) });
 
+  const count = (search: Route, login = 'octo') => countAuthorPrs(reader(search), REPO, login, 42);
+
   it('reads total_count', async () => {
-    assert.equal(await countAuthorPrs(reader(jsonResponse(200, searchPayload(7))), REPO, 'octo'), 7);
+    assert.equal(await count(jsonResponse(200, searchPayload(7))), 7);
+  });
+
+  it('counts this PR when search has not indexed it yet', async () => {
+    assert.equal(await count(jsonResponse(200, searchPayload(0))), 1, 'none found: only this one');
+    assert.equal(await count(jsonResponse(200, searchPayload(1))), 1, 'found this one');
+    assert.equal(await count(jsonResponse(200, searchPayload(1, false, 7))), 2, 'found an earlier one');
   });
 
   it('trusts incomplete results only when they already show another PR', async () => {
-    assert.equal(await countAuthorPrs(reader(jsonResponse(200, searchPayload(3, true))), REPO, 'octo'), 3);
-    assert.equal(await countAuthorPrs(reader(jsonResponse(200, searchPayload(1, true))), REPO, 'octo'), undefined);
+    assert.equal(await count(jsonResponse(200, searchPayload(3, true))), 3);
+    assert.equal(await count(jsonResponse(200, searchPayload(1, true))), undefined);
   });
 
   it('gives undefined for a login search cannot take, a failure or a malformed body', async () => {
-    assert.equal(await countAuthorPrs(reader(jsonResponse(200, searchPayload(1))), REPO, 'renovate[bot]'), undefined);
-    assert.equal(await countAuthorPrs(reader(jsonResponse(422, { message: 'Validation Failed' })), REPO, 'octo'), undefined);
-    assert.equal(await countAuthorPrs(reader(jsonResponse(200, { total_count: '1' })), REPO, 'octo'), undefined);
+    assert.equal(await count(jsonResponse(200, searchPayload(1)), 'renovate[bot]'), undefined);
+    assert.equal(await count(jsonResponse(422, { message: 'Validation Failed' })), undefined);
+    assert.equal(await count(jsonResponse(200, { total_count: '1' })), undefined);
+    assert.equal(await count(jsonResponse(200, { total_count: 1, incomplete_results: false, items: [] })), undefined, 'one found but not listed');
   });
 });

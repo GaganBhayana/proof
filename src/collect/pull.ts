@@ -51,7 +51,7 @@ export async function collectPullRequest(reader: GitHubReader, repo: RepoRef, nu
   if (!checkRuns.ok) return checkRuns;
   const statuses = await readList(reader, `${base}/commits/${headSha}/status`, STATUS_PAGES);
   if (!statuses.ok) return statuses;
-  const authorPrCount = author.isBot ? undefined : await countAuthorPrs(reader, repo, author.login);
+  const authorPrCount = author.isBot ? undefined : await countAuthorPrs(reader, repo, author.login, number);
 
   const mapped = mapPullRequest({
     repo,
@@ -75,21 +75,30 @@ export async function collectPullRequest(reader: GitHubReader, repo: RepoRef, nu
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
 /**
- * Counts the PRs `login` has opened in the repository, in any state and including the current
- * one, with one `GET /search/issues` call. PRoof calls an author first-time when the count is
- * at most 1 (0 when search has not indexed the new PR yet). Search has its own low rate limit
- * (30 requests a minute), so the call is not retried, and the count is `undefined` (the caller
- * falls back to `author_association`) when the search fails, the login cannot be searched, or
- * GitHub says the results are incomplete and the count is too low to be conclusive.
+ * Counts the PRs `login` has opened in the repository, in any state and including PR `number`,
+ * with one `GET /search/issues` call. PRoof calls an author first-time when the count is at most 1.
+ * Search can lag behind a new PR, so when it finds no PR the count is 1 (this one), and when it
+ * finds one, that PR's number tells whether it is this one (1) or an earlier one (2). From two
+ * found up, the count is a lower bound, which is enough to say "not first-time". Search has its
+ * own low rate limit (30 requests a minute), so the call is not retried, and the count is
+ * `undefined` (the caller falls back to `author_association`) when the search fails, the login
+ * cannot be searched, the body is malformed, or GitHub says the results are incomplete and the
+ * count is too low to be conclusive.
  */
-export async function countAuthorPrs(reader: GitHubReader, repo: RepoRef, login: string): Promise<number | undefined> {
+export async function countAuthorPrs(reader: GitHubReader, repo: RepoRef, login: string, number: number): Promise<number | undefined> {
   if (!LOGIN.test(login) || repoPath(repo) === undefined) return undefined;
   const query = { q: `repo:${repo.owner}/${repo.repo} is:pr author:${login}`, per_page: 1 };
   const found = await reader.get('/search/issues', { query, maxAttempts: 1 });
   if (!found.ok || typeof found.value !== 'object' || found.value === null) return undefined;
-  const { total_count: total, incomplete_results: incomplete } = found.value as Record<string, unknown>;
+  const { total_count: total, incomplete_results: incomplete, items } = found.value as Record<string, unknown>;
   if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) return undefined;
-  return incomplete === true && total < 2 ? undefined : total;
+  if (incomplete === true && total < 2) return undefined;
+  if (total === 0) return 1;
+  if (total > 1) return total;
+  const only: unknown = Array.isArray(items) ? items[0] : undefined;
+  const onlyNumber = typeof only === 'object' && only !== null ? (only as Record<string, unknown>)['number'] : undefined;
+  if (typeof onlyNumber !== 'number') return undefined;
+  return onlyNumber === number ? 1 : 2;
 }
 
 async function readList(reader: GitHubReader, path: string, maxPages: number): Promise<StepResult<Pages>> {
