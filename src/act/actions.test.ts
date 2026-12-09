@@ -203,6 +203,19 @@ describe('createGitHubActions', () => {
     assert.equal(repo.checkRuns.length, 0);
   });
 
+  it('reports GitHub refusing the check run, sends it once and still applies the card and labels', async () => {
+    const repo = new FakeRepo();
+    repo.fail.set('POST /repos/acme/widgets/check-runs', jsonResponse(403, { message: 'Resource not accessible by integration' }));
+    const outcomes = await run(repo, report(repo, 'review-now', 80));
+    assert.deepEqual(outcomes.map((o) => [o.name, o.result.ok]), [['card', true], ['labels', true], ['check-run', false]]);
+    const checkRun = outcomes[2]?.result;
+    assert.ok(checkRun !== undefined && !checkRun.ok);
+    assert.match(checkRun.error, /^UNAUTHORIZED: /);
+    assert.equal(repo.writes.filter((w) => w === 'POST /repos/acme/widgets/check-runs').length, 1);
+    assert.deepEqual(repo.labels, ['proof: review-now']);
+    assert.equal(repo.comments.length, 1);
+  });
+
   it('logs what happened to the card', async () => {
     const repo = new FakeRepo();
     const lines: string[] = [];
