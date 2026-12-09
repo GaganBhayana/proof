@@ -126,7 +126,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for first run, re-run, label change, renamed labels, case differences and an oversized card.
 
 ### PR-014 Actions: sticky card, labels, check run
-- Status: review (PR #20)
+- Status: done (PR #20)
 - Size: S
 - Depends on: PR-013, PR-014a
 - Goal: `src/act/` posts or updates the card, syncs priority labels (removing stale ones), and creates a neutral check run with the summary, applying the PR-014a plans through forge-core's GitHub client.
