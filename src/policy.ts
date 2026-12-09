@@ -223,7 +223,7 @@ function readLabels(value: unknown, errors: PolicyError[]): Policy['labels'] {
     if (name === undefined) continue;
     if (isLabelName(name)) out[priority] = name.trim();
     else {
-      const message = `must be a label name of 1 to ${MAX_LABEL_LENGTH} characters with no control characters, got ${describe(name)}`;
+      const message = `must be a label name of 1 to ${MAX_LABEL_LENGTH} characters with no control characters, other than . or .., got ${describe(name)}`;
       errors.push({ path: `labels.${priority}`, message });
     }
   }
@@ -237,7 +237,8 @@ function readLabels(value: unknown, errors: PolicyError[]): Policy['labels'] {
 function isLabelName(name: unknown): name is string {
   if (typeof name !== 'string') return false;
   const trimmed = name.trim();
-  return trimmed !== '' && trimmed.length <= MAX_LABEL_LENGTH && !CONTROL_CHARS.test(trimmed);
+  // `.` and `..` can't be named in a URL path (they resolve as dot segments), so PRoof could never remove them.
+  return trimmed !== '' && trimmed !== '.' && trimmed !== '..' && trimmed.length <= MAX_LABEL_LENGTH && !CONTROL_CHARS.test(trimmed);
 }
 
 function readExternal(value: unknown, errors: PolicyError[]): ExternalAuthors {

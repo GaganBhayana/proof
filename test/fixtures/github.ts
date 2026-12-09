@@ -9,13 +9,15 @@ export type Route = HttpResponse | ForgeError | ((url: URL) => HttpResponse | Fo
 export const NOT_FOUND = jsonResponse(404, { message: 'Not Found', documentation_url: 'https://docs.github.com/rest', status: '404' });
 
 /**
- * forge-core's fake HTTP client answering by URL path, as GitHub would. Unknown paths get
- * {@link NOT_FOUND}. Requests are recorded in `requests`.
+ * forge-core's fake HTTP client answering by URL path, as GitHub would. A key is a path, which
+ * answers any method, or `METHOD path` (such as `DELETE /repos/…`), which wins for that method.
+ * Unknown routes get {@link NOT_FOUND}. Requests are recorded in `requests`.
  */
 export function fakeGitHub(routes: Readonly<Record<string, Route>>): FakeHttpClient {
   return new FakeHttpClient((request) => {
     const url = new URL(request.url);
-    const route = Object.hasOwn(routes, url.pathname) ? routes[url.pathname] : undefined;
+    const key = [`${request.method} ${url.pathname}`, url.pathname].find((k) => Object.hasOwn(routes, k));
+    const route = key === undefined ? undefined : routes[key];
     if (route === undefined) return NOT_FOUND;
     return typeof route === 'function' ? route(url) : route;
   });

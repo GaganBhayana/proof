@@ -1,6 +1,6 @@
 import { err, ForgeError, ok, retry, systemClock, type BackoffOptions, type Clock, type Result } from 'forge-core';
 import { errorFromResponse, parseLinkHeader, type TokenSource } from 'forge-core/github';
-import { describeTarget, type HttpClient, type HttpResponse } from 'forge-core/http';
+import { describeTarget, type HttpClient, type HttpMethod, type HttpResponse } from 'forge-core/http';
 
 /**
  * A small read-only GitHub REST reader on forge-core's HTTP client. forge-core v0.1.0's
@@ -56,19 +56,31 @@ export interface GitHubReader {
 /** The most items GitHub returns per page. */
 export const PER_PAGE = 100;
 
-const DEFAULT_BASE_URL = 'https://api.github.com';
+/** GitHub's public API root. */
+export const DEFAULT_BASE_URL = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
 
+/** One request for a {@link GitHubSender}. `url` is absolute; `body` is serialised as JSON. */
+export interface SendRequest {
+  readonly method: HttpMethod;
+  readonly url: string;
+  readonly body?: unknown;
+  /** Attempts, including the first. Defaults to the client's `maxAttempts`, then 3. */
+  readonly maxAttempts?: number;
+  /** Which failures are retried. Defaults to every retryable one. */
+  readonly shouldRetry?: (error: ForgeError) => boolean;
+}
+
+/** Sends one authenticated GitHub REST request; a non-2xx status is an error result. */
+export type GitHubSender = (request: SendRequest) => Promise<Result<HttpResponse, ForgeError>>;
+
 /**
- * Creates a {@link GitHubReader}. Failures are forge-core `ForgeError`s with the same codes as
- * its `GitHubRest` (404 is `NOT_FOUND`, rate limits `RATE_LIMITED`, 5xx `UPSTREAM`), and
- * retryable ones are retried with backoff. Pagination links to another origin are refused so
- * the token cannot leak. Requests run one at a time, as GitHub asks of integrations: each
- * waits for the previous one (with its retries) to settle, even when callers run side by side.
+ * The request core shared by the reader and PRoof's writer (`src/act/github.ts`): GitHub's
+ * headers with the current token, forge-core's error mapping and retry with backoff, and one
+ * request at a time, as GitHub asks of integrations. Each request waits for the previous one
+ * (with its retries) to settle, even when callers run side by side.
  */
-export function createGitHubReader(options: GitHubReaderOptions): GitHubReader {
-  const base = new URL(options.baseUrl ?? DEFAULT_BASE_URL);
-  const root = base.href.replace(/\/+$/, '');
+export function createGitHubSender(options: GitHubReaderOptions): GitHubSender {
   const clock = options.clock ?? systemClock;
   const token = options.token;
   const tokenSource: TokenSource = typeof token === 'string' ? () => Promise.resolve(token) : token;
@@ -82,29 +94,45 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader {
   };
 
   let queue: Promise<unknown> = Promise.resolve();
-  function send(url: string, maxAttempts = options.maxAttempts ?? 3): Promise<Result<HttpResponse, ForgeError>> {
-    const sent = queue.then(() => request(url, maxAttempts));
+  function send(request: SendRequest): Promise<Result<HttpResponse, ForgeError>> {
+    const sent = queue.then(() => attempt(request));
     queue = sent.catch(() => undefined);
     return sent;
   }
 
-  async function request(url: string, maxAttempts: number): Promise<Result<HttpResponse, ForgeError>> {
-    const where = describeTarget({ method: 'GET', url });
+  async function attempt({ method, url, body, maxAttempts, shouldRetry }: SendRequest): Promise<Result<HttpResponse, ForgeError>> {
+    const where = describeTarget({ method, url });
     return retry(async () => {
       const auth = await readToken(tokenSource, where);
       if (!auth.ok) return auth;
-      const headers = {
+      const headers: Record<string, string> = {
         accept: 'application/vnd.github+json',
         authorization: `Bearer ${auth.value}`,
         'user-agent': options.userAgent ?? 'proof',
         'x-github-api-version': API_VERSION,
       };
-      const sent = await options.http.request({ method: 'GET', url, headers });
+      if (body !== undefined) headers['content-type'] = 'application/json';
+      const sent = await options.http.request({ method, url, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       if (!sent.ok) return sent;
       const { status } = sent.value;
       return status >= 200 && status < 300 ? ok(sent.value) : err(errorFromResponse(sent.value, where, clock.now()));
-    }, { ...backoff, maxAttempts });
+    }, { ...backoff, maxAttempts: maxAttempts ?? options.maxAttempts ?? 3, ...(shouldRetry === undefined ? {} : { shouldRetry }) });
   }
+
+  return send;
+}
+
+/**
+ * Creates a {@link GitHubReader}. Failures are forge-core `ForgeError`s with the same codes as
+ * its `GitHubRest` (404 is `NOT_FOUND`, rate limits `RATE_LIMITED`, 5xx `UPSTREAM`), and
+ * retryable ones are retried with backoff. Pagination links to another origin are refused so
+ * the token cannot leak. Requests run one at a time (see {@link createGitHubSender}).
+ */
+export function createGitHubReader(options: GitHubReaderOptions): GitHubReader {
+  const base = new URL(options.baseUrl ?? DEFAULT_BASE_URL);
+  const root = base.href.replace(/\/+$/, '');
+  const sender = createGitHubSender(options);
+  const send = (url: string, maxAttempts?: number) => sender({ method: 'GET', url, ...(maxAttempts === undefined ? {} : { maxAttempts }) });
 
   return {
     async get(path, getOptions = {}) {
