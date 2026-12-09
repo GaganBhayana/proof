@@ -9,7 +9,11 @@ import type { CheckRunPlan } from './plan.ts';
  * `addLabels`); see `actions.ts`. Requests share the reader's core: headers, error mapping, retry.
  */
 export interface GitHubWriter {
-  /** Removes one label from an issue or PR. A label that is already gone (404) is not an error. */
+  /**
+   * Removes one label from an issue or PR. A label that is already gone (404) is not an error.
+   * A label named `.` or `..` is refused without a request (`INVALID_INPUT`): URLs treat such a
+   * path segment as a dot segment, so the request would reach another endpoint.
+   */
   removeLabel(pr: PullRef, name: string): Promise<Result<void, ForgeError>>;
   /** Creates a check run from a {@link CheckRunPlan} and returns its id. */
   createCheckRun(repo: RepoRef, plan: CheckRunPlan): Promise<Result<{ readonly id: number }, ForgeError>>;
@@ -30,6 +34,7 @@ export function createGitHubWriter(options: GitHubReaderOptions): GitHubWriter {
   const send = createGitHubSender(options);
   return {
     async removeLabel(pr, name) {
+      if (isDotSegment(name)) return err(new ForgeError('INVALID_INPUT', 'a label named "." or ".." cannot be removed by name'));
       const path = repoPath(pr, 'issues', pr.number, 'labels', name);
       if (path === undefined) return err(invalidRepo());
       const sent = await send({ method: 'DELETE', url: root + path });
@@ -50,6 +55,11 @@ export function createGitHubWriter(options: GitHubReaderOptions): GitHubWriter {
       return checkRunId(sent.value.body);
     },
   };
+}
+
+/** True for `.` and `..`, which `encodeURIComponent` leaves alone and URL parsing then resolves. */
+function isDotSegment(name: string): boolean {
+  return name === '.' || name === '..';
 }
 
 function invalidRepo(): ForgeError {

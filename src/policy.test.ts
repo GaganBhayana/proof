@@ -117,7 +117,7 @@ test('invalid values are reported with paths and readable messages', () => {
   assert.equal(byPath.get('weights.testsAdded'), 'must be a number from 0 to 100 (a bonus), got 500');
   assert.equal(
     byPath.get('labels.low-evidence'),
-    'must be a label name of 1 to 50 characters with no control characters, got a 51-character string',
+    'must be a label name of 1 to 50 characters with no control characters, other than . or .., got a 51-character string',
   );
   assert.match(byPath.get('external.associations[0]') ?? '', /one of OWNER, MEMBER/);
 });
@@ -144,6 +144,13 @@ test('label names may not hold control characters', () => {
     assert.deepEqual(paths({ labels: { 'review-now': name } }), ['labels.review-now'], JSON.stringify(name));
   }
   assert.equal(parsed({ labels: { 'review-now': '\tready ✅\n' } }).labels['review-now'], 'ready ✅');
+});
+
+test('label names may not be . or .., which a URL path cannot name', () => {
+  for (const name of ['.', '..', ' .. ']) {
+    assert.deepEqual(paths({ labels: { 'review-now': name } }), ['labels.review-now'], JSON.stringify(name));
+  }
+  assert.equal(parsed({ labels: { 'review-now': '...' } }).labels['review-now'], '...');
 });
 
 test('prototype keys from a parsed file are unknown options and change nothing', () => {

@@ -36,6 +36,17 @@ describe('createGitHubWriter.removeLabel', () => {
     assert.equal(new URL(http.requests[0]?.url ?? '').pathname, '/repos/acme/widgets/issues/42/labels/area%2F..%2F..%2Fpulls');
   });
 
+  it('refuses a label named . or .. without a request, since the URL would resolve it to another endpoint', async () => {
+    const { http, writer: w } = writer({});
+    for (const name of ['.', '..']) {
+      const removed = await w.removeLabel(PR, name);
+      assert.ok(!removed.ok);
+      assert.equal(removed.error.code, 'INVALID_INPUT');
+    }
+    assert.equal(http.requests.length, 0);
+    assert.equal(new URL(`https://api.github.com/repos/acme/widgets/issues/42/labels/${encodeURIComponent('..')}`).pathname, '/repos/acme/widgets/issues/42/');
+  });
+
   it('treats a label that is already gone as removed', async () => {
     const { writer: w } = writer({});
     assert.deepEqual(await w.removeLabel(PR, 'proof: needs-info'), { ok: true, value: undefined });
