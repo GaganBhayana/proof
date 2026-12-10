@@ -1,6 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTION_NAMES, MAX_ISSUES_FETCHED, VERSION, createGitHubActions, createGitHubCollectors, issuesToFetch, runPipeline, triagePr } from './index.ts';
+import {
+  ACTION_NAMES,
+  MAX_COMMENT_LENGTH,
+  MAX_ISSUES_FETCHED,
+  VERSION,
+  canRecheck,
+  createGitHubActions,
+  createGitHubCollectors,
+  issuesToFetch,
+  parseCommand,
+  runPipeline,
+  triagePr,
+} from './index.ts';
 
 test('exports a semver version string', () => {
   assert.match(VERSION, /^\d+\.\d+\.\d+$/);
@@ -17,4 +29,10 @@ test('exports the GitHub collectors and actions', () => {
   assert.equal(typeof createGitHubCollectors, 'function');
   assert.equal(typeof createGitHubActions, 'function');
   assert.deepEqual(ACTION_NAMES, ['card', 'labels', 'check-run']);
+});
+
+test('exports the recheck command parser', () => {
+  assert.deepEqual(parseCommand('/proof recheck'), { name: 'recheck' });
+  assert.equal(canRecheck('write'), true);
+  assert.equal(MAX_COMMENT_LENGTH, 65_536);
 });
