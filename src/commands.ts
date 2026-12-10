@@ -9,7 +9,7 @@ export interface ProofCommand {
 export const MAX_COMMENT_LENGTH = 65_536;
 
 const RECHECK_LINE = /^ {0,3}\/proof[ \t]+recheck[ \t]*$/i;
-const QUOTE = /^ {0,3}>/;
+const QUOTE = /^( {0,3})>/;
 const RECHECK_PERMISSIONS: ReadonlySet<string> = new Set(['admin', 'maintain', 'write']);
 
 /**
@@ -23,22 +23,25 @@ const RECHECK_PERMISSIONS: ReadonlySet<string> = new Set(['admin', 'maintain', '
 export function parseCommand(commentBody: string): ProofCommand | null {
   if (typeof commentBody !== 'string' || commentBody.length > MAX_COMMENT_LENGTH) return null;
   const lines = commentBody.split(/\r?\n/);
-  const prose = stripNonProse(commentBody).split('\n');
+  // `stripNonProse` blanks lines inside code fences, indented code and HTML comments, and quote
+  // lines too. Swapping each quote marker for a letter keeps real quote lines visible, so a `>`
+  // line it still blanks is code or a comment (such as pasted `npm run` output), not a quote.
+  const prose = stripNonProse(lines.map((line) => line.replace(QUOTE, '$1q')).join('\n')).split('\n');
   let inQuote = false;
   for (const [index, line] of lines.entries()) {
     const text = withoutCr(line);
+    const stripped = withoutCr(prose[index] ?? '');
     if (text.trim() === '') {
       inQuote = false;
       continue;
     }
-    if (QUOTE.test(text)) {
+    if (QUOTE.test(text) && stripped.trim() !== '') {
       inQuote = true;
       continue;
     }
     // A non-blank line right after a quote is a lazy continuation of that quote.
     if (inQuote) continue;
-    // `prose` blanks lines inside code fences, indented code and HTML comments.
-    if (RECHECK_LINE.test(text) && RECHECK_LINE.test(withoutCr(prose[index] ?? ''))) return { name: 'recheck' };
+    if (RECHECK_LINE.test(text) && RECHECK_LINE.test(stripped)) return { name: 'recheck' };
   }
   return null;
 }

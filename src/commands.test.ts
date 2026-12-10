@@ -24,6 +24,10 @@ const accepted: ReadonlyArray<readonly [string, string]> = [
   ['after a quote and a blank line', '> please rerun\n\n/proof recheck'],
   ['in a CRLF body after a quote and a blank line', '> please rerun\r\n\r\n/proof recheck'],
   ['after a closed fence in a CRLF body', '~~~\r\n/proof recheck\r\n~~~\r\n/proof recheck\r\n'],
+  ['after > lines inside a fence', '```\n> proof@0.1.0 test\n> node --test\n```\n/proof recheck'],
+  ['after > lines inside a CRLF fence', '```\r\n> proof@0.1.0 test\r\n```\r\n/proof recheck\r\n'],
+  ['after a > line inside an HTML comment', '<!--\n> note\n-->\n/proof recheck'],
+  ['after a quote holding an HTML comment and a blank line', '> <!-- x -->\n\n/proof recheck'],
 ];
 
 for (const [name, body] of accepted) {
@@ -71,6 +75,8 @@ const ignored: ReadonlyArray<readonly [string, string]> = [
   ['a nested quote', '> > /proof recheck'],
   ['a lazy quote continuation', '> Can you rerun?\n/proof recheck'],
   ['a CRLF lazy quote continuation', '> Can you rerun?\r\n/proof recheck'],
+  ['a lazy continuation of a quote holding an HTML comment', '> <!-- x -->\n/proof recheck'],
+  ['a lazy continuation of a quote after a closed fence', '```\nx\n```\n> Can you rerun?\n/proof recheck'],
   ['an HTML comment', '<!-- /proof recheck -->'],
   ['a multi-line HTML comment', '<!--\n/proof recheck\n-->'],
   ['a CRLF multi-line HTML comment', '<!--\r\n/proof recheck\r\n-->'],
