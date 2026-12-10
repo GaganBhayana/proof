@@ -20,7 +20,7 @@ Maintainers estimate about a quarter of incoming PRs are low-quality AI submissi
 
 MVP (launch 29 Jan 2027):
 
-1. **Trigger:** `pull_request` opened, synchronize, reopened, edited; `/proof recheck` comment.
+1. **Trigger:** `pull_request` opened, synchronize, reopened, edited; `/proof recheck` comment. `src/commands.ts` accepts the command only alone on a line (any case, trailing spaces allowed) outside code, quotes and HTML comments, and only from commenters with `admin`, `maintain` or `write` permission.
 2. **Linked issue match:** extract linked issues (closing keywords, URLs, `#n`), fetch them, compare the issue's ask with the PR's diff and description (keyword overlap first, model summary second).
 3. **Diff scope check:** files and areas touched versus what the description claims; flag unrelated churn (lockfiles, formatting-only files, generated code) and very large diffs.
 4. **Tests signal:** did tests change or get added; were tests deleted or skipped (`.skip`, `@pytest.mark.skip`, `xit`).
