@@ -133,7 +133,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for first run, re-run and label change.
 
 ### PR-015a Parse the `/proof recheck` command
-- Status: todo
+- Status: review
 - Size: S
 - Depends on: PR-012
 - Goal: `src/commands.ts` with `parseCommand(commentBody)` that finds `/proof recheck` only as the first word of a line outside fenced code, inline code and `>` quotes, ignores case and trailing spaces, and returns `null` for anything else (including `/proof recheck-all` and the command inside an HTML comment). A `canRecheck(permission)` helper allows `admin`, `maintain` and `write` only. (Split from PR-015 so the pure part does not wait for the forge-core tag in PR-012b.)
