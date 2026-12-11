@@ -140,7 +140,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: table-driven tests for each accepted and ignored form, CRLF bodies, a 64 KiB body and every permission level.
 
 ### PR-015b Event handlers for PR events and `/proof recheck`
-- Status: review
+- Status: review (PR #22)
 - Size: M
 - Depends on: PR-014, PR-015a
 - Goal: `src/handlers.ts` with `createEventHandler`, which takes a verified, parsed forge-core webhook event and decides what to do: `pull_request` `opened`, `synchronize`, `reopened` or `edited` on an open PR runs the triage; an `issue_comment` `created` on an open PR, not by a bot or the App's own login, that `parseCommand` accepts runs it when the commenter's permission passes `canRecheck`; everything else is ignored with a reason. The triage runner, permission lookup and logger are injected. `src/collect/permission.ts` reads the permission (`GET /repos/{owner}/{repo}/collaborators/{login}/permission`) through the PR-013 reader. (Split from PR-015 because forge-core v0.1.0, PRoof's pin, has webhook verification and parsing but not the app server (FC-017), App JWT (FC-014) or installation tokens (FC-015).)
