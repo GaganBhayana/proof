@@ -4,7 +4,7 @@ import { canRecheck, parseCommand } from './commands.ts';
 import type { PipelineResult, StepResult } from './pipeline.ts';
 
 /** The `pull_request` actions that (re)run the triage. Others, such as `closed` or `labeled`, are ignored. */
-export const TRIAGE_ACTIONS: readonly string[] = ['opened', 'synchronize', 'reopened', 'edited'];
+export const TRIAGE_ACTIONS: readonly string[] = Object.freeze(['opened', 'synchronize', 'reopened', 'edited']);
 
 /** One PR to triage, taken from a verified webhook delivery. */
 export interface TriageTarget {
@@ -125,11 +125,14 @@ function ignored(reason: IgnoreReason): HandleResult {
   return { status: 'ignored', reason };
 }
 
-/** Logs why nothing ran. Only the event name, delivery ID and our own reason, never payload text. */
+/** The `CODE` of a `CODE: message` error, as `describeError` writes them. Never the message, which may quote a response. */
+const ERROR_CODE = /^([A-Z][A-Z_]{1,31}):/;
+
+/** Logs why nothing ran. Only the event name, delivery ID, our own reason and error code, never payload text. */
 function logOutcome(log: Logger | undefined, event: WebhookEvent, result: Exclude<HandleResult, { status: 'triaged' }>): void {
   if (log === undefined) return;
   const fields = { event: event.name, delivery: event.deliveryId };
   if (result.status === 'ignored') log.debug('delivery ignored', { ...fields, reason: result.reason });
   else if (result.status === 'refused') log.info('recheck refused', { ...fields, reason: result.reason });
-  else log.warn('permission lookup failed', fields);
+  else log.warn('permission lookup failed', { ...fields, code: ERROR_CODE.exec(result.error)?.[1] });
 }

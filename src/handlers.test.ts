@@ -203,6 +203,28 @@ describe('createEventHandler: other deliveries', () => {
     assert.deepEqual(logged.map((l) => [l['msg'], l['reason']]), [['delivery ignored', 'no-command'], ['recheck refused', 'permission']]);
     assert.ok(lines.every((line) => !line.includes('secret-ish') && !line.includes('maintainer-mo')));
   });
+  it('logs a finished triage and a failed lookup without payload or error text', async () => {
+    const lines: string[] = [];
+    const log = createLogger({ level: 'debug', sink: (line) => lines.push(line) });
+    await receive(setup({ log }).handle, comment('secret-ish text\n/proof recheck'));
+    await receive(setup({ log }, err('RATE_LIMITED: GitHub said "secret-ish"')).handle, comment('/proof recheck'));
+    await receive(setup({ log }, err('secret-ish failure')).handle, comment('/proof recheck'));
+    const logged = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    assert.deepEqual(
+      logged.map((l) => [l['msg'], l['trigger'] ?? l['code']]),
+      [
+        ['triage finished', 'recheck'],
+        ['permission lookup failed', 'RATE_LIMITED'],
+        ['permission lookup failed', undefined],
+      ],
+    );
+    assert.equal(logged[0]?.['number'], 42);
+    assert.ok(lines.every((line) => !line.includes('secret-ish') && !line.includes('maintainer-mo')));
+  });
+
+  it('exports a frozen list of trigger actions', () => {
+    assert.ok(Object.isFrozen(TRIAGE_ACTIONS));
+  });
 });
 
 describe('createEventHandler with the GitHub collectors and actions', () => {
