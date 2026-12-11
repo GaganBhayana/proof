@@ -5,11 +5,14 @@ import {
   MAX_COMMENT_LENGTH,
   MAX_ISSUES_FETCHED,
   VERSION,
+  TRIAGE_ACTIONS,
   canRecheck,
+  createEventHandler,
   createGitHubActions,
   createGitHubCollectors,
   issuesToFetch,
   parseCommand,
+  readPermission,
   runPipeline,
   triagePr,
 } from './index.ts';
@@ -35,4 +38,10 @@ test('exports the recheck command parser', () => {
   assert.deepEqual(parseCommand('/proof recheck'), { name: 'recheck' });
   assert.equal(canRecheck('write'), true);
   assert.equal(MAX_COMMENT_LENGTH, 65_536);
+});
+
+test('exports the webhook event handler and permission reader', () => {
+  assert.equal(typeof createEventHandler, 'function');
+  assert.equal(typeof readPermission, 'function');
+  assert.deepEqual(TRIAGE_ACTIONS, ['opened', 'synchronize', 'reopened', 'edited']);
 });
