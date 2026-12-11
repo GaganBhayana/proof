@@ -12,3 +12,6 @@ export { ACTION_NAMES, createGitHubActions } from './act/actions.ts';
 export type * from './act/actions.ts';
 export { canRecheck, MAX_COMMENT_LENGTH, parseCommand } from './commands.ts';
 export type * from './commands.ts';
+export { readPermission } from './collect/permission.ts';
+export { createEventHandler, TRIAGE_ACTIONS } from './handlers.ts';
+export type * from './handlers.ts';
