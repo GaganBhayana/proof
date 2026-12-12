@@ -246,9 +246,68 @@ export function evaluate(predictions: readonly Prediction[]): Metrics {
   };
 }
 
+/** The launch targets from `docs/PLAN.md`: both must hold before PRoof is announced. */
+export const LAUNCH_BAR = {
+  /** First-time contributors' false-positive rate must stay strictly under this. */
+  maxFirstTimeFalsePositiveRate: 0.02,
+  /** `review-now` precision must be strictly above this. */
+  minReviewNowPrecision: 0.8,
+} as const;
+
+/** One launch-bar criterion. `actual` is `undefined` when there is nothing to measure, which fails. */
+export interface LaunchCriterion {
+  readonly name: string;
+  readonly target: string;
+  readonly actual: number | undefined;
+  readonly passed: boolean;
+}
+
+/** Outcome of {@link launchBar}. */
+export interface LaunchBarResult {
+  readonly criteria: readonly LaunchCriterion[];
+  readonly passed: boolean;
+}
+
+/**
+ * Checks the metrics against {@link LAUNCH_BAR}. A run with no first-time contributors or
+ * nothing predicted `review-now` fails that criterion, since it shows nothing about it.
+ */
+export function launchBar(metrics: Metrics): LaunchBarResult {
+  const fpRate = metrics.firstTime.total === 0 ? undefined : metrics.firstTime.rate;
+  const precision = metrics.perClass.find((c) => c.priority === 'review-now')?.precision;
+  const criteria: LaunchCriterion[] = [
+    {
+      name: 'False positives on first-time contributors',
+      target: `< ${LAUNCH_BAR.maxFirstTimeFalsePositiveRate * 100}%`,
+      actual: fpRate,
+      passed: fpRate !== undefined && fpRate < LAUNCH_BAR.maxFirstTimeFalsePositiveRate,
+    },
+    {
+      name: '`review-now` precision',
+      target: `> ${LAUNCH_BAR.minReviewNowPrecision * 100}%`,
+      actual: precision,
+      passed: precision !== undefined && precision > LAUNCH_BAR.minReviewNowPrecision,
+    },
+  ];
+  return { criteria, passed: criteria.every((c) => c.passed) };
+}
+
 const pct = (value: number | undefined): string => (value === undefined ? '–' : `${(value * 100).toFixed(1)}%`);
 
-/** Renders the metrics and every mismatch as Markdown tables. */
+/** Renders the launch-bar section: one row per criterion and an overall verdict. */
+export function renderLaunchBar(bar: LaunchBarResult): string[] {
+  return [
+    '### Launch bar',
+    '',
+    '| Criterion | Target | Actual | Result |',
+    '| --- | --- | --- | --- |',
+    ...bar.criteria.map((c) => `| ${c.name} | ${c.target} | ${pct(c.actual)} | ${c.passed ? 'pass' : 'FAIL'} |`),
+    '',
+    `Launch bar: **${bar.passed ? 'pass' : 'FAIL'}**`,
+  ];
+}
+
+/** Renders the metrics, the launch bar and every mismatch as Markdown tables. */
 export function renderReport(metrics: Metrics, predictions: readonly Prediction[]): string {
   const lines = [
     '## PRoof eval',
@@ -266,6 +325,8 @@ export function renderReport(metrics: Metrics, predictions: readonly Prediction[
     `| Expected ↓ / predicted → | ${PRIORITIES.join(' | ')} |`,
     `| --- | ${PRIORITIES.map(() => '---').join(' | ')} |`,
     ...PRIORITIES.map((e) => `| ${e} | ${PRIORITIES.map((p) => metrics.confusion[e][p]).join(' | ')} |`),
+    '',
+    ...renderLaunchBar(launchBar(metrics)),
   ];
   const misses = predictions.filter((p) => p.predicted !== p.expected);
   if (misses.length > 0) {

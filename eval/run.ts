@@ -1,8 +1,8 @@
 /**
  * `npm run eval [dataset.jsonl]`: triages every labelled PR offline and prints accuracy,
- * per-priority precision and recall, and false positives on first-time contributors as
- * Markdown. Exits 1 when the dataset cannot be read or is invalid; a low score is a
- * result, not a failure.
+ * per-priority precision and recall, false positives on first-time contributors and the
+ * launch bar as Markdown. Exits 1 when the dataset cannot be read or is invalid; a low
+ * score or a failed launch bar is a result, not a failure.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

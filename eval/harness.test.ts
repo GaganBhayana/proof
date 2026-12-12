@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { evaluate, parseDataset, predict, renderReport, triage, type EvalCase, type Prediction } from './harness.ts';
+import { evaluate, LAUNCH_BAR, launchBar, parseDataset, predict, renderLaunchBar, renderReport, triage, type EvalCase, type Prediction } from './harness.ts';
 import { PRIORITIES } from '../src/policy.ts';
 
 const base: EvalCase = {
@@ -186,20 +186,86 @@ describe('renderReport', () => {
   });
 });
 
-describe('seed dataset', () => {
+/** `n` predictions of `expected` → `predicted`. */
+const many = (n: number, expected: Prediction['expected'], predicted: Prediction['predicted'], firstTime = false): Prediction[] =>
+  Array.from({ length: n }, (_, i) => pred(expected, predicted, firstTime, `${expected}-${predicted}-${firstTime ? 'ft' : 'reg'}-${i}`));
+
+describe('launchBar', () => {
+  it('passes with no first-time false positives and review-now precision above 80%', () => {
+    // 9 of 10 review-now predictions right (90%); 50 first-time PRs, none ranked too low.
+    const m = evaluate([...many(9, 'review-now', 'review-now', true), ...many(1, 'needs-info', 'review-now'), ...many(41, 'needs-info', 'needs-info', true)]);
+    const bar = launchBar(m);
+    assert.equal(bar.passed, true);
+    assert.deepEqual(bar.criteria.map((c) => [c.actual, c.passed]), [[0, true], [0.9, true]]);
+  });
+
+  it('fails each criterion on its own', () => {
+    const lowPrecision = launchBar(evaluate([...many(3, 'review-now', 'review-now', true), ...many(2, 'low-evidence', 'review-now')]));
+    assert.equal(lowPrecision.passed, false);
+    assert.deepEqual(lowPrecision.criteria.map((c) => c.passed), [true, false]);
+    const hurtsNewcomers = launchBar(evaluate([...many(9, 'review-now', 'review-now', true), ...many(1, 'review-now', 'needs-info', true)]));
+    assert.equal(hurtsNewcomers.passed, false);
+    assert.deepEqual(hurtsNewcomers.criteria.map((c) => [c.actual, c.passed]), [[0.1, false], [1, true]]);
+  });
+
+  it('treats the limits as strict: exactly 2% false positives or exactly 80% precision fails', () => {
+    // 1 of 50 first-time PRs ranked too low is 2%; 4 of 5 review-now right is 80%.
+    const m = evaluate([...many(1, 'review-now', 'needs-info', true), ...many(4, 'review-now', 'review-now', true), ...many(45, 'needs-info', 'needs-info', true), ...many(1, 'low-evidence', 'review-now')]);
+    assert.equal(m.firstTime.rate, LAUNCH_BAR.maxFirstTimeFalsePositiveRate);
+    assert.equal(m.perClass[0]?.precision, LAUNCH_BAR.minReviewNowPrecision);
+    assert.deepEqual(launchBar(m).criteria.map((c) => c.passed), [false, false]);
+  });
+
+  it('fails when there is nothing to measure: no first-time PRs, nothing predicted review-now', () => {
+    const bar = launchBar(evaluate(many(3, 'needs-info', 'needs-info')));
+    assert.equal(bar.passed, false);
+    assert.deepEqual(bar.criteria.map((c) => [c.actual, c.passed]), [[undefined, false], [undefined, false]]);
+    assert.match(renderLaunchBar(bar).join('\n'), /\| False positives on first-time contributors \| < 2% \| – \| FAIL \|/);
+  });
+
+  it('renders a pass and a fail as a Markdown section in the report', () => {
+    const passing = [...many(9, 'review-now', 'review-now', true), ...many(41, 'needs-info', 'needs-info', true)];
+    const passOut = renderReport(evaluate(passing), passing);
+    assert.match(passOut, /\n### Launch bar\n\n\| Criterion \| Target \| Actual \| Result \|\n/);
+    assert.match(passOut, /\| False positives on first-time contributors \| < 2% \| 0\.0% \| pass \|/);
+    assert.match(passOut, /\| `review-now` precision \| > 80% \| 100\.0% \| pass \|/);
+    assert.match(passOut, /\nLaunch bar: \*\*pass\*\*\n/);
+    const failing = [...many(1, 'review-now', 'needs-info', true), ...many(1, 'low-evidence', 'review-now')];
+    const failOut = renderReport(evaluate(failing), failing);
+    assert.match(failOut, /\| False positives on first-time contributors \| < 2% \| 100\.0% \| FAIL \|/);
+    assert.match(failOut, /\| `review-now` precision \| > 80% \| 0\.0% \| FAIL \|/);
+    assert.match(failOut, /\nLaunch bar: \*\*FAIL\*\*\n/);
+  });
+});
+
+describe('dataset', () => {
   const parsed = parseDataset(readFileSync(join(import.meta.dirname, 'dataset.jsonl'), 'utf8'));
 
-  it('has 20 valid cases covering every priority and first-time contributors', () => {
+  it('has 40 valid cases covering every priority, with first-time contributors in each', () => {
     assert.ok(parsed.ok, parsed.ok ? '' : parsed.errors.join('\n'));
-    assert.equal(parsed.cases.length, 20);
-    for (const p of PRIORITIES) assert.ok(parsed.cases.some((c) => c.expected === p), `no ${p} case`);
-    assert.ok(parsed.cases.filter((c) => c.pr.author.isFirstTime).length >= 5);
+    assert.equal(parsed.cases.length, 40);
+    for (const p of PRIORITIES) {
+      assert.ok(parsed.cases.some((c) => c.expected === p && c.pr.author.isFirstTime), `no first-time ${p} case`);
+      assert.ok(parsed.cases.some((c) => c.expected === p && !c.pr.author.isFirstTime), `no returning ${p} case`);
+    }
+    assert.ok(parsed.cases.filter((c) => c.pr.author.isFirstTime).length >= 20);
+  });
+
+  it('includes first-time typo and docs fixes with no linked issue, and AI-style churn and deleted or skipped tests', () => {
+    assert.ok(parsed.ok);
+    const firstTime = parsed.cases.filter((c) => c.pr.author.isFirstTime);
+    const noIssueDocs = firstTime.filter((c) => c.issues.length === 0 && /typo|docs|link/i.test(c.note) && c.expected === 'review-now');
+    assert.ok(noIssueDocs.length >= 4, `only ${noIssueDocs.length} no-issue typo or docs fixes`);
+    const aiStyle = firstTime.filter((c) => /AI-style/.test(c.note));
+    assert.ok(aiStyle.some((c) => c.pr.files.some((f) => f.status === 'removed' && /test/.test(f.path))), 'no AI-style PR deleting tests');
+    assert.ok(aiStyle.some((c) => c.pr.files.some((f) => /\.skip\(/.test(f.patch ?? ''))), 'no AI-style PR skipping tests');
+    assert.ok(aiStyle.some((c) => /churn|reformat|unrelated/i.test(c.note)), 'no AI-style PR with unrelated churn');
   });
 
   it('runs end to end offline', () => {
     assert.ok(parsed.ok);
     const predictions = predict(parsed.cases);
-    assert.equal(predictions.length, 20);
+    assert.equal(predictions.length, 40);
     assert.ok(predictions.every((p) => PRIORITIES.includes(p.predicted) && p.score >= 0 && p.score <= 100));
   });
 });
@@ -210,7 +276,8 @@ describe('eval/run.ts', () => {
   it('prints the Markdown report for the seed dataset', () => {
     const result = run();
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /\| Cases \| 20 \|/);
+    assert.match(result.stdout, /\| Cases \| 40 \|/);
+    assert.match(result.stdout, /### Launch bar[\s\S]*Launch bar: \*\*(?:pass|FAIL)\*\*/);
   });
 
   it('exits 1 with line-numbered errors for an invalid dataset', () => {
