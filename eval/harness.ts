@@ -246,13 +246,19 @@ export function evaluate(predictions: readonly Prediction[]): Metrics {
   };
 }
 
-/** The launch targets from `docs/PLAN.md`: both must hold before PRoof is announced. */
-export const LAUNCH_BAR = {
+/** Limits a run must beat to pass the launch bar. Rates are fractions between 0 and 1. */
+export interface LaunchLimits {
   /** First-time contributors' false-positive rate must stay strictly under this. */
-  maxFirstTimeFalsePositiveRate: 0.02,
+  readonly maxFirstTimeFalsePositiveRate: number;
   /** `review-now` precision must be strictly above this. */
+  readonly minReviewNowPrecision: number;
+}
+
+/** The launch targets from `docs/PLAN.md`: both must hold before PRoof is announced. */
+export const LAUNCH_BAR: LaunchLimits = Object.freeze({
+  maxFirstTimeFalsePositiveRate: 0.02,
   minReviewNowPrecision: 0.8,
-} as const;
+});
 
 /** One launch-bar criterion. `actual` is `undefined` when there is nothing to measure, which fails. */
 export interface LaunchCriterion {
@@ -268,25 +274,29 @@ export interface LaunchBarResult {
   readonly passed: boolean;
 }
 
+/** Formats a fraction as a percentage without float noise: 0.07 → `7%`, 0.125 → `12.5%`. */
+const limitPct = (fraction: number): string => `${Number((fraction * 100).toFixed(2))}%`;
+
 /**
- * Checks the metrics against {@link LAUNCH_BAR}. A run with no first-time contributors or
- * nothing predicted `review-now` fails that criterion, since it shows nothing about it.
+ * Checks the metrics against `limits` ({@link LAUNCH_BAR} by default). A run with no
+ * first-time contributors or nothing predicted `review-now` fails that criterion, since it
+ * shows nothing about it.
  */
-export function launchBar(metrics: Metrics): LaunchBarResult {
+export function launchBar(metrics: Metrics, limits: LaunchLimits = LAUNCH_BAR): LaunchBarResult {
   const fpRate = metrics.firstTime.total === 0 ? undefined : metrics.firstTime.rate;
   const precision = metrics.perClass.find((c) => c.priority === 'review-now')?.precision;
   const criteria: LaunchCriterion[] = [
     {
       name: 'False positives on first-time contributors',
-      target: `< ${LAUNCH_BAR.maxFirstTimeFalsePositiveRate * 100}%`,
+      target: `< ${limitPct(limits.maxFirstTimeFalsePositiveRate)}`,
       actual: fpRate,
-      passed: fpRate !== undefined && fpRate < LAUNCH_BAR.maxFirstTimeFalsePositiveRate,
+      passed: fpRate !== undefined && fpRate < limits.maxFirstTimeFalsePositiveRate,
     },
     {
       name: '`review-now` precision',
-      target: `> ${LAUNCH_BAR.minReviewNowPrecision * 100}%`,
+      target: `> ${limitPct(limits.minReviewNowPrecision)}`,
       actual: precision,
-      passed: precision !== undefined && precision > LAUNCH_BAR.minReviewNowPrecision,
+      passed: precision !== undefined && precision > limits.minReviewNowPrecision,
     },
   ];
   return { criteria, passed: criteria.every((c) => c.passed) };

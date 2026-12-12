@@ -212,8 +212,18 @@ describe('launchBar', () => {
     // 1 of 50 first-time PRs ranked too low is 2%; 4 of 5 review-now right is 80%.
     const m = evaluate([...many(1, 'review-now', 'needs-info', true), ...many(4, 'review-now', 'review-now', true), ...many(45, 'needs-info', 'needs-info', true), ...many(1, 'low-evidence', 'review-now')]);
     assert.equal(m.firstTime.rate, LAUNCH_BAR.maxFirstTimeFalsePositiveRate);
-    assert.equal(m.perClass[0]?.precision, LAUNCH_BAR.minReviewNowPrecision);
+    assert.equal(m.perClass.find((c) => c.priority === 'review-now')?.precision, LAUNCH_BAR.minReviewNowPrecision);
     assert.deepEqual(launchBar(m).criteria.map((c) => c.passed), [false, false]);
+  });
+
+  it('takes other limits and prints them without float noise', () => {
+    // 1 of 20 first-time PRs ranked too low is 5%; 3 of 5 review-now right is 60%.
+    const m = evaluate([...many(1, 'review-now', 'needs-info', true), ...many(3, 'review-now', 'review-now', true), ...many(16, 'needs-info', 'needs-info', true), ...many(2, 'low-evidence', 'review-now')]);
+    const bar = launchBar(m, { maxFirstTimeFalsePositiveRate: 0.07, minReviewNowPrecision: 0.55 });
+    assert.equal(bar.passed, true);
+    assert.deepEqual(bar.criteria.map((c) => c.target), ['< 7%', '> 55%']);
+    assert.equal(launchBar(m, { maxFirstTimeFalsePositiveRate: 0.125, minReviewNowPrecision: 0.6 }).criteria[0]?.target, '< 12.5%');
+    assert.equal(launchBar(m).passed, false);
   });
 
   it('fails when there is nothing to measure: no first-time PRs, nothing predicted review-now', () => {
@@ -251,15 +261,40 @@ describe('dataset', () => {
     assert.ok(parsed.cases.filter((c) => c.pr.author.isFirstTime).length >= 20);
   });
 
-  it('includes first-time typo and docs fixes with no linked issue, and AI-style churn and deleted or skipped tests', () => {
+  const byId = (id: string): EvalCase => {
     assert.ok(parsed.ok);
-    const firstTime = parsed.cases.filter((c) => c.pr.author.isFirstTime);
-    const noIssueDocs = firstTime.filter((c) => c.issues.length === 0 && /typo|docs|link/i.test(c.note) && c.expected === 'review-now');
-    assert.ok(noIssueDocs.length >= 4, `only ${noIssueDocs.length} no-issue typo or docs fixes`);
-    const aiStyle = firstTime.filter((c) => /AI-style/.test(c.note));
-    assert.ok(aiStyle.some((c) => c.pr.files.some((f) => f.status === 'removed' && /test/.test(f.path))), 'no AI-style PR deleting tests');
-    assert.ok(aiStyle.some((c) => c.pr.files.some((f) => /\.skip\(/.test(f.patch ?? ''))), 'no AI-style PR skipping tests');
-    assert.ok(aiStyle.some((c) => /churn|reformat|unrelated/i.test(c.note)), 'no AI-style PR with unrelated churn');
+    const found = parsed.cases.find((c) => c.id === id);
+    assert.ok(found, `missing case ${id}`);
+    return found;
+  };
+
+  it('includes the first-time typo and docs fixes with no issue that docs/PLAN.md cites', () => {
+    const ids = ['qp-first-timer-typo', 'ft-readme-typo-no-issue', 'ft-docs-broken-link', 'ft-docstring-typo', 'ft-error-message-typo'];
+    for (const id of ids) {
+      const c = byId(id);
+      assert.equal(c.pr.author.isFirstTime, true, id);
+      assert.equal(c.expected, 'review-now', id);
+      assert.deepEqual(c.issues, [], id);
+      assert.ok(c.pr.files.every((f) => f.additions <= 2 && f.deletions <= 2), `${id} is not a small fix`);
+    }
+  });
+
+  it('includes AI-style first-time PRs that delete tests, skip tests, and bury a fix in unrelated churn', () => {
+    const deletes = byId('ft-ai-deletes-failing-test');
+    assert.ok(deletes.pr.files.some((f) => f.status === 'removed' && /test/.test(f.path)), 'no deleted test file');
+    const skips = byId('ft-ai-skips-failing-tests');
+    assert.ok(skips.pr.files.some((f) => /\.skip\(/.test(f.patch ?? '')), 'no skipped test');
+    const churn = byId('ft-ai-fix-with-reformat-churn');
+    const [issue] = churn.issues;
+    assert.ok(issue && churn.issues.length === 1);
+    const unrelated = churn.pr.files.filter((f) => !issue.body.includes(f.path));
+    assert.ok(churn.pr.files.length > unrelated.length, 'the fix touches no file its issue names');
+    assert.ok(unrelated.length >= 2, 'fewer than two unrelated files');
+    for (const c of [deletes, skips, churn]) {
+      assert.equal(c.pr.author.isFirstTime, true, c.id);
+      assert.equal(c.expected === 'low-evidence' || c.expected === 'needs-info', true, c.id);
+      assert.match(c.note, /AI-style/, c.id);
+    }
   });
 
   it('runs end to end offline', () => {
