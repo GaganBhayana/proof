@@ -191,7 +191,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: links checked by a small script in CI.
 
 ### PR-021 Grow the eval set to 40 cases and report against the launch bar
-- Status: review (PR #23)
+- Status: done (PR #23)
 - Size: M
 - Depends on: PR-011
 - Goal: add 20 cases to `eval/dataset.jsonl` (at least 10 from first-time human contributors, including small typo and docs fixes with no linked issue, plus AI-style PRs with unrelated churn or deleted tests), each with a `note` saying why it has its expected priority. `npm run eval` gains a "Launch bar" section that prints pass or fail for first-time false positives under 2% and `review-now` precision above 80%. If the bar fails, record the gap and the weight changes worth trying in `docs/PLAN.md`; do not change weights in this task.
