@@ -13,7 +13,7 @@ Requires Node 22.18 or newer. No build step is needed for development: Node runs
 ```sh
 npm install
 npm run check   # type-check + tests
-npm run eval    # triage the labelled PRs in eval/dataset.jsonl offline, print accuracy as Markdown
+npm run eval    # triage the labelled PRs in eval/dataset.jsonl offline, print accuracy and the launch bar as Markdown
 ```
 
 ## How this project is built
