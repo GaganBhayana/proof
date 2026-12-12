@@ -77,7 +77,34 @@ Start at 50. Add or subtract documented points: linked issue closed by the PR th
 
 ## Evaluation
 
-A labelled set of PRs (good, needs-info, low-quality) in `eval/dataset.jsonl` with expected priorities, one JSON object per line (`id`, `note`, `expected`, `pr`, `issues`, optional `contributing` and `prTemplate`). It starts with 20 synthetic but realistic cases; real public PRs are added over time. `npm run eval` runs every check offline and prints accuracy, per-priority precision and recall, a confusion matrix and the false-positive rate on first-time contributors as Markdown. A false positive there is a first-time contributor's PR ranked lower than its expected priority, the mistake that turns newcomers away. The launch bar: false positives under 2%, `review-now` precision above 80%.
+A labelled set of PRs (good, needs-info, low-quality) in `eval/dataset.jsonl` with expected priorities, one JSON object per line (`id`, `note`, `expected`, `pr`, `issues`, optional `contributing` and `prTemplate`). It has 40 synthetic but realistic cases (24 from first-time contributors); real public PRs are added over time. `npm run eval` runs every check offline and prints accuracy, per-priority precision and recall, a confusion matrix, the false-positive rate on first-time contributors and a "Launch bar" pass/fail section as Markdown. A false positive there is a first-time contributor's PR ranked lower than its expected priority, the mistake that turns newcomers away. The launch bar: false positives under 2%, `review-now` precision above 80%, both strict.
+
+### Launch-bar gap (40 cases, default weights, 12 Dec 2026)
+
+The bar fails: first-time false positives 25.0% (6/24), `review-now` precision 76.5% (13/17), accuracy 55.0%. With 24 first-time cases, "under 2%" means none at all.
+
+- **Newcomer false positives are all no-issue typo and docs fixes** (`qp-first-timer-typo`, `ft-readme-typo-no-issue`, `ft-docs-broken-link`, `ft-docstring-typo`, `ft-docs-example-fix`, `ft-error-message-typo`, scores 55–65). A perfect typo fix earns no linked-issue, match or test points, so it tops out near 60. In quickparse the "must link an issue" CONTRIBUTING rule also costs 5 points although the same file says typo fixes need no issue.
+- **`review-now` false positives**: `qp-skips-test` (70), `go-fix-no-tests` (74), `qp-commits-dist` (81), `reg-weakens-assertions` (85).
+
+Changes worth trying, measured offline against these 40 cases (one at a time unless noted; weights unchanged in this task):
+
+| Change | First-time FP | `review-now` precision | Accuracy |
+| --- | --- | --- | --- |
+| Today | 6/24 | 13/17 | 55.0% |
+| `thresholds.review-now` 70 → 60 | 3/24 | 16/26 | 50.0% |
+| `testsRemovedOrSkipped` −20 → −30 | 6/24 | 13/16 | 55.0% |
+| `ruleViolation` −5 → −10 | 6/24 | 13/16 | 62.5% |
+| `unrelatedChurn` −10 → −20 | 6/24 | 13/17 | 62.5% |
+| +15 for a PR whose files are all docs (new check) | 2/24 | 17/21 | 65.0% |
+| docs +15, skip −30, rule −10, churn −20 together | 4/24 | 15/17 | 72.5% |
+
+Lowering the threshold trades newcomer harm for much worse precision, so it is not the fix. Weights alone cannot reach the bar; the next steps are checks, not numbers:
+
+1. A docs-only or typo-only signal that stands in for the linked-issue and tests points (the +15 row), covering one-word fixes in comments, docstrings and error strings (`ft-docstring-typo`, `ft-error-message-typo` stay false positives without it).
+2. Honour "typo fixes need no issue" exemptions when evaluating CONTRIBUTING rules, so a stricter `ruleViolation` does not hit typo fixes (why the combined row is worse for newcomers than docs +15 alone).
+3. Stricter `testsRemovedOrSkipped` and `ruleViolation`, which clear `qp-skips-test` and `go-fix-no-tests` without touching newcomers.
+4. A signal for tests whose assertions change while no source changes in a PR that closes a bug (`reg-weakens-assertions`), kept apart from tests-only PRs that add cases (`ft-tests-only`).
+5. Committed build output (`qp-commits-dist`, 81) needs more than −20 churn to leave `review-now`; consider making a `generated` flag a CONTRIBUTING-style rule violation as well.
 
 ## Milestones
 
