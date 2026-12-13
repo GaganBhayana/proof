@@ -214,3 +214,37 @@ describe('codeSpan', () => {
     assert.equal(codeSpan(' \n '), '(empty)');
   });
 });
+
+describe('renderCard notes', () => {
+  const info: CheckResult = {
+    id: 'provenance',
+    passed: true,
+    points: 0,
+    informational: true,
+    message: 'Commit trailers name a coding agent: Claude Code. Shown for context; it does not change the score.',
+    evidence: [{ note: 'Claude Code named in 2 of 3 commits' }],
+  };
+  const scored: CheckResult[] = [{ id: 'ci', passed: true, points: 10, message: 'CI is passing', evidence: [] }];
+
+  it('shows informational checks under Notes, outside the breakdown, details and tips', () => {
+    const card = renderCard({ score: scoreChecks([...scored, info]), checks: [...scored, info] });
+    assert.match(card, /#### Notes\n\n- ℹ️ \*\*provenance\*\*: Commit trailers name a coding agent: Claude Code\. Shown for context; it does not change the score\.\n {2}- Claude Code named in 2 of 3 commits/);
+    assert.equal(count(card, 'provenance'), 1, 'not in the breakdown table or the check details');
+    assert.ok(card.indexOf('#### Notes') < card.indexOf('#### What would raise this score'));
+    assert.ok(!/Address:/.test(card));
+  });
+
+  it('renders the same card as before when there is nothing to note', () => {
+    assert.equal(renderCard({ score: scoreChecks(scored), checks: scored }).includes('#### Notes'), false);
+  });
+
+  it('leaves out notes from checks the policy turns off and escapes note text', () => {
+    const parsed = parsePolicy({ checks: { provenance: false } });
+    assert.ok(parsed.ok);
+    assert.ok(!renderCard({ score: scoreChecks(scored), checks: [...scored, info], policy: parsed.policy }).includes('#### Notes'));
+    const hostile: CheckResult = { ...info, message: '@admin see #12 <img src=x>' };
+    const card = renderCard({ score: scoreChecks(scored), checks: [hostile] });
+    assert.ok(!card.includes('<img'));
+    assert.ok(!/@admin|#12/.test(card));
+  });
+});

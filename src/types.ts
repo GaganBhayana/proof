@@ -102,4 +102,9 @@ export interface CheckResult {
   readonly points: number;
   readonly message: string;
   readonly evidence: readonly Evidence[];
+  /**
+   * True for a check shown on the card for context only, such as `provenance`. It is left
+   * out of the score and the breakdown whatever its `points`, and never produces a tip.
+   */
+  readonly informational?: boolean;
 }

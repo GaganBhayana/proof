@@ -1,6 +1,7 @@
 import { err, ok, type Result } from 'forge-core';
 import { renderCard } from './card.ts';
 import { matchIssues } from './checks/match.ts';
+import { analyzeProvenance } from './checks/provenance.ts';
 import { analyzeScope } from './checks/scope.ts';
 import { analyzeTests } from './checks/tests.ts';
 import { DEFAULT_POLICY, isExternalAuthor, parsePolicy, type Policy, type PolicyError } from './policy.ts';
@@ -87,6 +88,7 @@ export function triagePr(inputs: TriageInputs, policy: Policy = DEFAULT_POLICY):
     churn: analyzeScope(pr.files).churn,
     ci: ciState(pr.checks),
     rules: evaluateRules(extractContributingRules(inputs.ruleSources), pr),
+    provenance: analyzeProvenance(pr.commitMessages),
   };
   const checks = signalChecks(signals, policy);
   return { checks, score: scoreChecks(checks, policy) };

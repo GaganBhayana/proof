@@ -1,4 +1,4 @@
-import { DEFAULT_POLICY, type Policy, type Priority } from './policy.ts';
+import { CHECK_NAMES, DEFAULT_POLICY, type CheckName, type Policy, type Priority } from './policy.ts';
 import { BASE_SCORE, type Score } from './score.ts';
 import type { CheckResult, Evidence } from './types.ts';
 
@@ -35,7 +35,8 @@ const BADGES: Readonly<Record<Priority, { readonly icon: string; readonly label:
 
 /**
  * Renders the sticky evidence card as GitHub Markdown: the {@link CARD_MARKER}, a priority
- * badge line, the score with its breakdown table, per-check details with evidence, and
+ * badge line, the score with its breakdown table, per-check details with evidence, notes from
+ * informational checks (such as `provenance`, which never count toward the score), and
  * "what would raise this score" tips for the contributor.
  *
  * Every message, note, file path and quote is treated as untrusted PR content and escaped
@@ -53,6 +54,7 @@ export function renderCard(input: CardInput): string {
     badge.summary,
     breakdownTable(score),
     detailsSection(shown),
+    notesSection(input.checks, policy),
     tipsSection(shown, policy),
     footer(input.headSha),
   ];
@@ -94,6 +96,28 @@ function detailsSection(checks: readonly CheckResult[]): string {
     return [head, ...shown].join('\n');
   });
   return ['<details>', `<summary>Check details (${checks.length})</summary>`, '', ...items, '', '</details>'].join('\n');
+}
+
+/**
+ * Informational checks the policy has on, each with its evidence. They sit outside the score,
+ * so they carry no points, pass/fail mark or tip.
+ */
+function notesSection(checks: readonly CheckResult[], policy: Policy): string {
+  const notes = checks.filter((check) => check.informational === true && enabled(check.id, policy));
+  if (notes.length === 0) return '';
+  const items = notes.map((check) => {
+    const shown = check.evidence.slice(0, MAX_EVIDENCE_PER_CHECK).map((e) => `  - ${evidenceLine(e)}`);
+    const hidden = check.evidence.length - shown.length;
+    if (hidden > 0) shown.push(`  - and ${hidden} more`);
+    return [`- ℹ️ **${escapeText(check.id)}**: ${escapeText(check.message)}`, ...shown].join('\n');
+  });
+  return ['#### Notes', '', ...items].join('\n');
+}
+
+/** False when the check's id prefix names a check the policy turns off. */
+function enabled(id: string, policy: Policy): boolean {
+  const prefix = id.split('.')[0] ?? '';
+  return !(CHECK_NAMES as readonly string[]).includes(prefix) || policy.checks[prefix as CheckName];
 }
 
 function evidenceLine(evidence: Evidence): string {

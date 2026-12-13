@@ -1,7 +1,7 @@
 import type { AuthorAssociation, PrAuthor } from './types.ts';
 
 /** Checks a repository can turn on or off in `.proof.yml`. */
-export const CHECK_NAMES = ['linked-issue', 'match', 'scope', 'tests', 'rules', 'ci', 'reproduce', 'summary'] as const;
+export const CHECK_NAMES = ['linked-issue', 'match', 'scope', 'tests', 'rules', 'ci', 'reproduce', 'summary', 'provenance'] as const;
 /** One of {@link CHECK_NAMES}. */
 export type CheckName = (typeof CHECK_NAMES)[number];
 
@@ -82,7 +82,7 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** The policy used when `.proof.yml` is absent or leaves an option out. Matches docs/PLAN.md. */
 export const DEFAULT_POLICY: Policy = deepFreeze({
-  checks: { 'linked-issue': true, match: true, scope: true, tests: true, rules: true, ci: true, reproduce: false, summary: true },
+  checks: { 'linked-issue': true, match: true, scope: true, tests: true, rules: true, ci: true, reproduce: false, summary: true, provenance: true },
   weights: {
     linkedIssue: 10,
     issueMatch: 15,
