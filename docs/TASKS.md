@@ -197,6 +197,41 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Goal: add 20 cases to `eval/dataset.jsonl` (at least 10 from first-time human contributors, including small typo and docs fixes with no linked issue, plus AI-style PRs with unrelated churn or deleted tests), each with a `note` saying why it has its expected priority. `npm run eval` gains a "Launch bar" section that prints pass or fail for first-time false positives under 2% and `review-now` precision above 80%. If the bar fails, record the gap and the weight changes worth trying in `docs/PLAN.md`; do not change weights in this task.
 - Acceptance: the harness test loads all 40 cases; a test covers the launch-bar section for a passing and a failing result.
 
+### PR-023 Docs-only and typo-fix signal
+- Status: todo
+- Size: M
+- Depends on: PR-003, PR-009
+- Goal: a `docsOnly` signal in `src/checks/scope.ts`: true when every changed file is `docs`, or when every changed line in non-docs files sits in a comment, docstring or string literal and each changed line differs from its old line by a small edit (a typo fix). It scores a new `weights.docsOnly` bonus (default +15) that stands in for the linked-issue and tests points such a PR cannot earn, and is never given to a PR that also changes tests or has unrelated churn. Comment and string detection is lexical, per file extension (`//`, `#`, `/* */`, `"""`, quotes), and fails closed: an unknown language or an unclosed comment gives no bonus. Item 1 of PLAN's launch-bar gap.
+- Acceptance: table-driven tests for a README fix, a docs link fix, a docstring typo, an error-message typo, a code change hidden in a comment-only-looking hunk (no bonus), a docs change plus a lockfile (no bonus) and an unknown extension; `npm run eval` reruns with the new weight and the PLAN gap table is updated with the result.
+
+### PR-024 Honour "typo fixes need no issue" exemptions in CONTRIBUTING rules
+- Status: todo
+- Size: S
+- Depends on: PR-005, PR-006, PR-023
+- Goal: `extractContributingRules` records exemptions stated next to a rule ("typo fixes don't need an issue", "documentation changes do not require tests"), as `exempt: ['docs' | 'typo']` with the quoted sentence as evidence, and `evaluateRules` skips an exempt rule for a PR the PR-023 signal marks docs-only or typo-only. Unknown exemption wording keeps the rule as it is. Item 2 of PLAN's launch-bar gap.
+- Acceptance: tests for each exemption phrasing in the eval set's CONTRIBUTING files, an exemption that does not match the PR (rule still applies), a negated exemption ("even typo fixes need an issue") and the quickparse case `qp-first-timer-typo` no longer losing the 5 points.
+
+### PR-025 Weakened-assertion signal
+- Status: todo
+- Size: M
+- Depends on: PR-004
+- Goal: `analyzeTests` reports `assertionsWeakened` when a PR that links an issue changes no source files outside tests and its test changes remove or loosen assertions: removed `assert`/`expect` lines with nothing added in their place, `toBe`/`toEqual`/`assertEqual` replaced by weaker matchers (`toBeDefined`, `toBeTruthy`, `assertIsNotNone`), or expected literals changed to match new output. A tests-only PR that only adds cases (`ft-tests-only`) is not flagged. It scores through the existing `testsRemovedOrSkipped` weight. Item 4 of PLAN's launch-bar gap.
+- Acceptance: tests for each weakening pattern in JS/TS, Python and Go, an added-cases-only PR (not flagged), a refactor that renames a test but keeps its assertions, and `reg-weakens-assertions` leaving `review-now` in the eval report.
+
+### PR-026 Committed build output as a rule violation
+- Status: todo
+- Size: S
+- Depends on: PR-003, PR-006
+- Goal: when the scope check finds `generated` files in a directory the repository ignores (`.gitignore` at the base commit lists `dist/`, `build/` and so on) or that CONTRIBUTING says not to commit, report a `no-build-output` rule violation in addition to the churn penalty, with the matching ignore line or sentence as evidence. Reading `.gitignore` goes through the existing rule-sources collector, size-capped, at the base commit only. Item 5 of PLAN's launch-bar gap.
+- Acceptance: tests for an ignored `dist/` committed, generated files that are not ignored (churn only), a negated ignore pattern (`!dist/keep.js`), a missing `.gitignore` and `qp-commits-dist` leaving `review-now` in the eval report.
+
+### PR-027 Re-tune default weights against the launch bar
+- Status: todo
+- Size: S
+- Depends on: PR-023, PR-024, PR-025, PR-026
+- Goal: with the new checks in place, try the stricter `testsRemovedOrSkipped` (−30) and `ruleViolation` (−10) from item 3 of PLAN's launch-bar gap and any `docsOnly` value between +10 and +20, pick the defaults that meet the launch bar (or come closest without raising first-time false positives), and record the before/after table and the choice in `docs/PLAN.md`. Weights stay in the one policy file and remain overridable.
+- Acceptance: `npm run eval` output in the PR body; a test pins the chosen defaults; the launch-bar section passes, or PLAN names the remaining failing cases and why.
+
 ## M3 After launch (Feb–Mar 2027)
 
 ### PR-022 Provenance signals from commit trailers
