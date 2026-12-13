@@ -200,7 +200,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 ## M3 After launch (Feb–Mar 2027)
 
 ### PR-022 Provenance signals from commit trailers
-- Status: review (PR #24)
+- Status: done (PR #24)
 - Size: S
 - Depends on: PR-013a
 - Goal: `src/checks/provenance.ts` reads `Co-Authored-By` and `Generated-By`-style trailers from the PR's commits (only the trailer block at the end of each message) and reports which known coding agents are named, as an informational check shown on the card. It scores 0 points: PRoof never judges a PR by being AI-written alone. Agent names live in one list in the same file.
