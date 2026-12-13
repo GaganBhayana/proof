@@ -31,10 +31,11 @@ MVP (launch 29 Jan 2027):
 9. **Priority:** `review-now`, `needs-info`, `low-evidence`, from a transparent, documented score; labels applied per policy.
 10. **Evidence card:** one sticky comment, updated in place, plus an optional check run.
 11. **Policy file `.proof.yml`:** thresholds, which checks run, label names, who is "external", optional auto-close (off by default, requires `confirm: true`).
+12. **Provenance note (informational):** `src/checks/provenance.ts` reads only the trailer block at the end of each commit message, by git's own rules (the subject is never a trailer; the last paragraph counts when every line is a trailer, or when it has `Signed-off-by:` and at least a quarter of its lines are trailers), and reports which known coding agents `Co-authored-by:`/`Co-developed-by:` identities or `Generated-by:`/`Assisted-by:` tool trailers name. Agents are matched by exact e-mail address or vendor-owned bot login, never by a first name, so a human called Claude or Devin is not reported. The agent list lives in that one file. The card shows the result under "Notes" with 0 points and no tip; the score ignores informational results whatever their points, and no note is shown when no agent is named. `checks.provenance: false` turns it off.
 
 Later:
 
-- AI provenance badge from Agent Trace records and `Co-Authored-By` trailers.
+- AI provenance from Agent Trace records (commit trailers are read since PR-022, as an informational note).
 - Contributor history across opted-in repos.
 - "Explain this PR" questions the contributor answers before review.
 - Triage of issues and security reports with the same evidence approach.
@@ -73,7 +74,7 @@ GitHub webhook ──► forge-core app server ──► queue ──► PRoof p
 
 ## Scoring model (v1, transparent)
 
-Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped (−20), CI passing (+10) or failing (−10), rules violated (−5 each, max −20), unrelated churn (−10), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`.
+Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped (−20), CI passing (+10) or failing (−10), rules violated (−5 each, max −20), unrelated churn (−10), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
 
 ## Evaluation
 
