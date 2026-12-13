@@ -230,3 +230,28 @@ describe('issuesToFetch', () => {
     assert.deepEqual(issuesToFetch(many), many.slice(0, MAX_ISSUES_FETCHED));
   });
 });
+
+describe('triagePr provenance', () => {
+  const trailers = 'fix: handle empty config file\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>';
+  const inputs = (commitMessages: readonly string[]) => ({ pr: makePr({ commitMessages }), issues: [makeIssue()], ruleSources: {} });
+
+  it('reports agents named in trailers without changing the score', () => {
+    const plain = triagePr(inputs(['fix: handle empty config file']));
+    const named = triagePr(inputs([trailers]));
+    const none = triagePr(inputs([]));
+    assert.deepEqual(named.score, plain.score);
+    assert.deepEqual(none.score, plain.score);
+    assert.deepEqual(named.checks.filter((c) => c.id !== 'provenance'), plain.checks);
+    const info = named.checks.find((c) => c.id === 'provenance');
+    assert.equal(info?.points, 0);
+    assert.equal(info?.informational, true);
+    assert.match(info?.message ?? '', /Claude Code, Cursor/);
+    assert.ok(!plain.checks.some((c) => c.id === 'provenance'));
+  });
+
+  it('keeps the score the same for every priority band', () => {
+    const weak = { pr: makePr({ body: 'misc', linkedIssues: [], files: [makeFile('src/a.ts')], checks: [], commitMessages: [trailers] }), issues: [], ruleSources: {} };
+    const weakPlain = { ...weak, pr: { ...weak.pr, commitMessages: ['misc'] } };
+    assert.deepEqual(triagePr(weak).score, triagePr(weakPlain).score);
+  });
+});

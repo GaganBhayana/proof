@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE_SCORE, ciState, priorityFor, scoreChecks, signalChecks, type ScoreSignals } from './score.ts';
+import { BASE_SCORE, ciState, priorityFor, provenanceCheck, scoreChecks, signalChecks, type ScoreSignals } from './score.ts';
+import { analyzeProvenance } from './checks/provenance.ts';
 import { DEFAULT_POLICY, parsePolicy, type Policy } from './policy.ts';
 import type { CheckOutcome, CheckResult } from './types.ts';
 import type { TestSignals } from './checks/tests.ts';
@@ -172,5 +173,48 @@ describe('signalChecks', () => {
   it('skips disabled checks', () => {
     const p = policy({ checks: { 'linked-issue': false, tests: false } });
     assert.deepEqual(signalChecks(strong, p).map((c) => c.id), ['match', 'ci', 'scope.churn', 'rules.issue-required']);
+  });
+});
+
+describe('provenance', () => {
+  const named = analyzeProvenance([
+    'feat: a\n\nCo-Authored-By: Claude <noreply@anthropic.com>',
+    'fix: b\n\nCo-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>',
+    'docs: c',
+  ]);
+
+  it('is an informational, 0-point result naming only the known agents', () => {
+    assert.deepEqual(provenanceCheck(named), {
+      id: 'provenance',
+      passed: true,
+      points: 0,
+      informational: true,
+      message: 'Commit trailers name coding agents: Claude Code, GitHub Copilot. Shown for context; it does not change the score.',
+      evidence: [{ note: 'Claude Code named in 1 of 3 commits' }, { note: 'GitHub Copilot named in 1 of 3 commits' }],
+    });
+    const one = provenanceCheck(analyzeProvenance(['fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>']));
+    assert.equal(one?.message.startsWith('Commit trailers name a coding agent: Claude Code.'), true);
+    assert.deepEqual(one?.evidence, [{ note: 'Claude Code named in 1 of 1 commit' }]);
+  });
+
+  it('gives no result when no agent is named', () => {
+    assert.equal(provenanceCheck(analyzeProvenance([])), undefined);
+    assert.equal(provenanceCheck(analyzeProvenance(['fix: by hand'])), undefined);
+    assert.deepEqual(signalChecks({ provenance: analyzeProvenance(['fix: by hand']) }), []);
+  });
+
+  it('follows the policy switch', () => {
+    assert.deepEqual(signalChecks({ provenance: named }).map((c) => c.id), ['provenance']);
+    assert.deepEqual(signalChecks({ provenance: named }, policy({ checks: { provenance: false } })), []);
+  });
+
+  it('never changes the score or breakdown, whatever points an informational result carries', () => {
+    const scored = [check('linked-issue', 10), check('ci', 10)];
+    const info = provenanceCheck(named);
+    assert.ok(info !== undefined);
+    const forged: CheckResult = { ...info, points: 40 };
+    assert.deepEqual(scoreChecks([...scored, info]), scoreChecks(scored));
+    assert.deepEqual(scoreChecks([info, ...scored, forged]), scoreChecks(scored));
+    assert.deepEqual(scoreChecks([{ ...info, points: Number.NaN }]), scoreChecks([]));
   });
 });

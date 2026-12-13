@@ -1,3 +1,4 @@
+import type { ProvenanceReport } from './checks/provenance.ts';
 import type { ChurnFlag } from './checks/scope.ts';
 import type { TestSignals } from './checks/tests.ts';
 import { DEFAULT_POLICY, type CheckName, type Policy, type Priority } from './policy.ts';
@@ -21,6 +22,8 @@ export interface ScoreSignals {
   readonly reproVerified?: boolean;
   /** Results of `evaluateRules`. Their points are replaced by `weights.ruleViolation`. */
   readonly rules?: readonly CheckResult[];
+  /** Agents named in commit trailers. Informational: never scored. */
+  readonly provenance?: ProvenanceReport;
 }
 
 /** One line of the score breakdown. */
@@ -109,7 +112,30 @@ export function signalChecks(signals: ScoreSignals, policy: Policy = DEFAULT_POL
   if (on.rules && signals.rules) {
     for (const rule of signals.rules) out.push({ ...rule, points: rule.passed ? 0 : w.ruleViolation });
   }
+  if (on.provenance && signals.provenance) {
+    const check = provenanceCheck(signals.provenance);
+    if (check !== undefined) out.push(check);
+  }
   return out;
+}
+
+/**
+ * The informational `provenance` result: which known coding agents the commit trailers name,
+ * worth 0 points. `undefined` when none is named, since no trailer says nothing about who wrote a PR.
+ * The text holds only agent names from the fixed list and counts, never commit text.
+ */
+export function provenanceCheck(report: ProvenanceReport): CheckResult | undefined {
+  if (report.agents.length === 0) return undefined;
+  const total = report.commitsChecked;
+  const names = report.agents.map((a) => a.agent).join(', ');
+  return {
+    id: 'provenance',
+    passed: true,
+    points: 0,
+    informational: true,
+    message: `Commit trailers name ${report.agents.length === 1 ? 'a coding agent' : 'coding agents'}: ${names}. Shown for context; it does not change the score.`,
+    evidence: report.agents.map((a) => ({ note: `${a.agent} named in ${a.commits} of ${total} commit${total === 1 ? '' : 's'}` })),
+  };
 }
 
 /** Maps a 0–100 score to a priority using the policy thresholds. */
@@ -126,6 +152,7 @@ const CHECK_PREFIX: Readonly<Record<string, CheckName>> = {
   rules: 'rules',
   ci: 'ci',
   reproduce: 'reproduce',
+  provenance: 'provenance',
 };
 
 /**
@@ -133,6 +160,7 @@ const CHECK_PREFIX: Readonly<Record<string, CheckName>> = {
  * rounded and clamped to 0–100, and a priority. Results of checks disabled in the
  * policy are left out. Results with ids under `rules.` are summed into one `rules`
  * line, floored at `weights.rulesTotalMin` so many broken rules cannot sink a PR alone.
+ * Informational results (such as `provenance`) are left out entirely, whatever their points.
  * Throws a `RangeError` for a result with non-finite points (a bug in a check).
  */
 export function scoreChecks(checks: readonly CheckResult[], policy: Policy = DEFAULT_POLICY): Score {
@@ -141,6 +169,7 @@ export function scoreChecks(checks: readonly CheckResult[], policy: Policy = DEF
   let rulesPoints = 0;
   let broken = 0;
   for (const check of checks) {
+    if (check.informational === true) continue;
     if (!Number.isFinite(check.points)) throw new RangeError(`check ${check.id} has non-finite points: ${check.points}`);
     const prefix = check.id.split('.')[0] ?? '';
     // hasOwn, so an id such as `constructor` is an unknown id, not an Object.prototype key.
