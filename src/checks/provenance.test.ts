@@ -71,6 +71,9 @@ describe('analyzeProvenance', () => {
       'Co-authored-by: Claude',
       'Signed-off-by: Claude <noreply@anthropic.com>',
       'Reviewed-by: Copilot <198982749+Copilot@users.noreply.github.com>',
+      'Assisted-by: Claude Shannon <claude.shannon@example.org>',
+      'Generated-by: Devin Smith <devin@example.com>',
+      'Assisted-by: Cursor Jones <12345+cursor-jones@users.noreply.github.com>',
     ];
     for (const human of humans) assert.deepEqual(agents(`fix\n\n${human}`), [], human);
   });
@@ -79,6 +82,10 @@ describe('analyzeProvenance', () => {
     assert.deepEqual(agents('fix\n\nAssisted-by: Claude:claude-3-opus'), [['Claude Code', 1]]);
     assert.deepEqual(agents('fix\n\nGenerated-by: GitHub Copilot Chat'), [['GitHub Copilot', 1]]);
     assert.deepEqual(agents('fix\n\nGenerated-by: an in-house script'), []);
+    // A tool trailer with an e-mail address is matched like an identity; a bracketed URL is not an address.
+    assert.deepEqual(agents('fix\n\nAssisted-by: Claude <noreply@anthropic.com>'), [['Claude Code', 1]]);
+    assert.deepEqual(agents('fix\n\nAssisted-by: Copilot <198982749+Copilot@users.noreply.github.com>'), [['GitHub Copilot', 1]]);
+    assert.deepEqual(agents('fix\n\nGenerated-by: Copilot <https://github.com/features/copilot>'), [['GitHub Copilot', 1]]);
     assert.deepEqual(agents('fix\n\nCo-authored-by: devin-ai-integration[bot] <158243242+devin-ai-integration[bot]@users.noreply.github.com>'), [['Devin', 1]]);
     assert.deepEqual(agents('fix\n\nCo-authored-by: aider (gpt-4o) <noreply@aider.chat>'), [['Aider', 1]]);
     assert.deepEqual(agents('fix\n\nCo-authored-by: google-labs-jules[bot]'), [['Google Jules', 1]]);

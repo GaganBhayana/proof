@@ -155,12 +155,17 @@ function isBlank(line: string): boolean {
   return line.trim() === '';
 }
 
-/** The agent a trailer names, if any. */
+/**
+ * The agent a trailer names, if any. A tool trailer whose value carries an e-mail address,
+ * such as `Assisted-by: Claude Shannon <claude@example.org>`, credits a person or bot, so it is
+ * matched like an identity trailer, never by the first word of the name.
+ */
 function agentFor(trailer: Trailer): KnownAgent | undefined {
   if (trailer.value.length > MAX_VALUE_CHARS) return undefined;
-  if (TOOL_KEYS.has(trailer.key)) return KNOWN_AGENTS.find((a) => a.tool.test(trailer.value));
-  if (!IDENTITY_KEYS.has(trailer.key)) return undefined;
+  const isTool = TOOL_KEYS.has(trailer.key);
+  if (!isTool && !IDENTITY_KEYS.has(trailer.key)) return undefined;
   const { name, email } = splitIdentity(trailer.value);
+  if (isTool && !email.includes('@')) return KNOWN_AGENTS.find((a) => a.tool.test(trailer.value));
   const login = noreplyLogin(email);
   return KNOWN_AGENTS.find(
     (a) =>
