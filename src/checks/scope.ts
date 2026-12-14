@@ -300,15 +300,23 @@ export function analyzeScope(files: readonly PrFile[], options: ScopeOptions = {
   return { files: classified, totals, churn, docsOnly: docsOnlySignal(files, classified, churn) };
 }
 
-/** Classes whose files may qualify through typo fixes; tests, lockfiles, generated and vendored files never do. */
-const TYPO_CLASSES: ReadonlySet<FileClass> = new Set(['source', 'config', 'ci']);
+/**
+ * Classes whose files may qualify through typo fixes; tests, lockfiles, generated and vendored files
+ * never do. A `docs` file that is not a prose document (code under `docs/`, `notice.ts`) is checked
+ * like source.
+ */
+const TYPO_CLASSES: ReadonlySet<FileClass> = new Set(['source', 'config', 'ci', 'docs']);
+/** Prose documents, which qualify whatever changes: markup files, and the usual names with no extension. */
+const PROSE_DOC = /\.(?:md|mdx|markdown|rst|adoc|txt)$|^(?:readme|changelog|license|licence|contributing|authors|notice|copying)$/;
+
+const isProseDoc = (file: ClassifiedFile): boolean => file.fileClass === 'docs' && PROSE_DOC.test(file.path.toLowerCase().split('/').pop() ?? '');
 /** File statuses that keep the path, so a rename or a new file is never a typo fix. */
 const EDITED: ReadonlySet<PrFile['status']> = new Set(['modified', 'changed']);
 
 const notDocsOnly = (message: string, evidence: readonly Evidence[] = []): DocsOnlySignal => ({ docsOnly: false, message, evidence });
 
 /**
- * The docs-only signal: true when every changed file is docs, or when each non-docs file only fixes
+ * The docs-only signal: true when every changed file is a prose document, or when each other file only fixes
  * typos in comments, docstrings or prose strings. Never true for a PR that changes tests or has any
  * unrelated churn, and false for an empty PR.
  */
@@ -320,14 +328,14 @@ function docsOnlySignal(files: readonly PrFile[], classified: readonly Classifie
   const evidence: Evidence[] = [];
   for (const [i, file] of files.entries()) {
     const fileClass = classified[i]?.fileClass;
-    if (fileClass === 'docs') continue;
+    if (classified[i] !== undefined && isProseDoc(classified[i])) continue;
     const typo = fileClass !== undefined && TYPO_CLASSES.has(fileClass) && EDITED.has(file.status) ? typoOnlyEdit(file.path, file.patch) : undefined;
     if (typo === undefined || !typo.ok) {
       return notDocsOnly('Changes more than documentation and typos', [{ note: typo?.reason ?? `${fileClass ?? 'unknown'} file changed`, file: file.path }]);
     }
     for (const line of typo.lines) evidence.push({ note: 'typo fixed in a comment or string', file: file.path, line });
   }
-  const docs = classified.filter((f) => f.fileClass === 'docs').length;
+  const docs = classified.filter(isProseDoc).length;
   if (evidence.length === 0) {
     return { docsOnly: true, basis: 'docs', message: `Only changes documentation (${plural(docs, 'file')})`, evidence: [] };
   }

@@ -294,6 +294,17 @@ describe('docsOnly', () => {
     assert.deepEqual(signal([makeFile('vendor/x/a.go', { patch: typoPatch })]).evidence, [{ note: 'vendored file changed', file: 'vendor/x/a.go' }]);
   });
 
+  it('checks code under docs/ and files named like docs (notice.ts) as source, not as documentation', () => {
+    const logic = '@@ -1,1 +1,1 @@\n-if (isAdmin(u)) return deny();\n+if (isAdmin(u)) return allow();';
+    for (const path of ['internal/docs/server.go', 'docs/conf.py', 'src/notice.ts', 'app/authors.py']) {
+      const result = signal([makeFile(path, { patch: logic })]);
+      assert.deepEqual([result.docsOnly, result.evidence], [false, [{ note: 'not a small fix inside a comment or string', file: path }]], path);
+    }
+    const confTypo = makeFile('docs/conf.py', { patch: '@@ -3,1 +3,1 @@\n-# Teh theme.\n+# The theme.' });
+    assert.deepEqual([signal([confTypo]).basis, signal([confTypo, readmeFix]).message], ['typo', 'Only changes documentation and fixes typos in comments or strings']);
+    assert.deepEqual(signal([makeFile('NOTICE', { patch: '@@ -1,1 +1,1 @@\n-Copyrigth\n+Copyright' })]).basis, 'docs');
+  });
+
   it('is false with formatting churn or a large diff, and for an empty PR', () => {
     assert.equal(signal([readmeFix, makeFile('src/a.ts', { patch: patches.reindent })]).docsOnly, false);
     assert.equal(signal([makeFile('docs/big.md', { additions: 2000 })]).docsOnly, false);
