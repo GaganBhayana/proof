@@ -1,12 +1,14 @@
 /**
  * Lexical detection of typo fixes in comments, docstrings and string literals.
  *
- * This is a line scanner, not a parser. Each hunk is read from its first line as if that line
- * started in code, so a hunk that begins inside a multi-line string can mislead it; the edit
- * limits below (whole letter-only words, at most {@link MAX_WORD_EDITS} edits each, string
- * literals that read as prose) keep what such a misreading can hide small. Anything the scanner
- * cannot read with confidence fails closed: an unknown language, an unclosed comment or string,
- * a possible regular expression literal in JavaScript, or a quote inside an interpolation.
+ * This is a line scanner, not a parser. A hunk does not say whether its first line starts in code
+ * or inside a multi-line string or block comment, so each hunk is read from code and, unless the
+ * start is known (line 1, or a Python docstring opened right after a `def`/`class` line), again
+ * from inside each multi-line delimiter and block comment. The changed words must be comment or
+ * string text under every reading that is lexically possible. Anything the scanner cannot read
+ * with confidence fails closed: an unknown language, an unclosed comment or string, a possible
+ * regular expression literal in JavaScript, a quote inside an interpolation, a tool directive
+ * (`//go:build`, `eslint-disable`, `# type: ignore`, `'use client'`) or a Python doctest.
  */
 
 /** How one language family writes comments and string literals, as far as a line scan needs. */
@@ -21,13 +23,15 @@ interface Syntax {
   readonly multilineEscapes: boolean;
   /** JavaScript family: a `/` may start a regular expression literal, which the scanner cannot read. */
   readonly regex: boolean;
+  /** Python: `>>>` lines are doctests, which are tests. */
+  readonly doctests?: boolean;
 }
 
 const C_LIKE: Syntax = { lineComments: ['//'], blockComment: ['/*', '*/'], quotes: ['"', "'"], multiline: [], multilineEscapes: true, regex: false };
 const JS: Syntax = { ...C_LIKE, multiline: ['`'], regex: true };
 const GO: Syntax = { ...C_LIKE, multiline: ['`'], multilineEscapes: false };
 const TEXT_BLOCKS: Syntax = { ...C_LIKE, multiline: ['"""'] };
-const PYTHON: Syntax = { lineComments: ['#'], quotes: ['"', "'"], multiline: ['"""', "'''"], multilineEscapes: true, regex: false };
+const PYTHON: Syntax = { lineComments: ['#'], quotes: ['"', "'"], multiline: ['"""', "'''"], multilineEscapes: true, regex: false, doctests: true };
 
 /** Languages the scanner reads, by lower-case file extension. Any other file fails closed. */
 const SYNTAX_BY_EXTENSION: ReadonlyMap<string, Syntax> = new Map([
@@ -56,6 +60,9 @@ type Mode =
   | { readonly kind: 'string'; readonly close: string; readonly multiline: boolean; readonly escapes: boolean };
 
 const IN_CODE: Mode = { kind: 'code' };
+
+/** Why a line could not be scanned: an unclosed one-line string, or something the scanner cannot read. */
+type ScanFailure = 'unclosed' | 'unreadable';
 
 interface ScannedLine {
   /** One of {@link CODE}, {@link COMMENT} or {@link STRING} per UTF-16 unit. */
@@ -106,25 +113,86 @@ export function typoOnlyEdit(path: string, patch: string | undefined): TypoEditR
   if (hunks.length === 0 || hunks.every((h) => h.blocks.length === 0)) return { ok: false, reason: 'no changed lines' };
   const lines: number[] = [];
   for (const hunk of hunks) {
-    const old = scanSide(hunk.old.lines, syntax);
-    const now = scanSide(hunk.new.lines, syntax);
-    if (old === undefined || now === undefined) return { ok: false, reason: 'cannot read the code around the change' };
-    if (old.at(-1)?.after.kind !== 'code' || now.at(-1)?.after.kind !== 'code') return { ok: false, reason: 'unclosed comment or string' };
-    for (const block of hunk.blocks) {
-      if (block.old.length !== block.new.length) return { ok: false, reason: 'lines added or removed' };
-      for (const [k, oi] of block.old.entries()) {
-        const ni = block.new[k] as number;
-        const a = old[oi] as ScannedLine;
-        const b = now[ni] as ScannedLine;
-        if (!sameMode(a.before, b.before) || !sameMode(a.after, b.after)) return { ok: false, reason: 'the edit changes what is code' };
-        if (!smallProseEdit(hunk.old.lines[oi] as string, a.mask, hunk.new.lines[ni] as string, b.mask)) {
-          return { ok: false, reason: 'not a small fix inside a comment or string' };
-        }
-        lines.push(hunk.new.start + ni);
-      }
+    if (hunk.blocks.some((b) => b.old.length !== b.new.length)) return { ok: false, reason: 'lines added or removed' };
+    if (syntax.doctests === true && [...hunk.old.lines, ...hunk.new.lines].some((l) => l.trimStart().startsWith('>>>'))) {
+      return { ok: false, reason: 'doctest in the change' };
     }
+    const old = scanSide(hunk.old.lines, syntax, IN_CODE);
+    const now = scanSide(hunk.new.lines, syntax, IN_CODE);
+    if (typeof old === 'string' || typeof now === 'string') return { ok: false, reason: 'cannot read the code around the change' };
+    if (old.at(-1)?.after.kind !== 'code' || now.at(-1)?.after.kind !== 'code') return { ok: false, reason: 'unclosed comment or string' };
+    const problem = checkBlocks(hunk, old, now, true);
+    if (problem !== undefined) return { ok: false, reason: problem };
+    if (!startsInCode(hunk, syntax) && !safeFromEveryStart(hunk, syntax)) return { ok: false, reason: 'the change may be code if the hunk starts inside a comment or string' };
+    for (const block of hunk.blocks) for (const ni of block.new) lines.push(hunk.new.start + ni);
   }
   return { ok: true, lines };
+}
+
+/** Comment-marker directives (`//go:build`, `//export`, `#!`) and well-known tool pragmas, which tools read. */
+const DIRECTIVE =
+  /^\s*(?:\/\/|#)[^\s/#]|\b(?:eslint|jshint|jslint|tslint|prettier-ignore|istanbul|c8|biome-ignore|deno-lint-ignore|deno-fmt-ignore|noqa|nolint|nosec|NOSONAR|pylint|mypy|pyright|isort|pragma|cgo)\b|@ts-|@flow\b|@jsx|[#/*]\s*(?:type|fmt|coding)\s*[:=]|-\*-|#\s*(?:include|cgo)\b|go:\w/i;
+/** A JavaScript directive prologue such as `'use strict'` or `'use client'`. */
+const USE_DIRECTIVE = /^\s*(['"])use [A-Za-z ]+\1\s*;?\s*$/;
+
+/**
+ * Checks every changed line pair of a hunk against one reading of both sides. With `prose`, the
+ * changed words must be comment text or prose strings; without it (another possible start state),
+ * they need only not be code. Returns why the hunk does not qualify, or `undefined`.
+ */
+function checkBlocks(hunk: Hunk, old: readonly ScannedLine[], now: readonly ScannedLine[], prose: boolean): string | undefined {
+  for (const block of hunk.blocks) {
+    for (const [k, oi] of block.old.entries()) {
+      const ni = block.new[k] as number;
+      const before = hunk.old.lines[oi] as string;
+      const after = hunk.new.lines[ni] as string;
+      const a = old[oi] as ScannedLine;
+      const b = now[ni] as ScannedLine;
+      if (!sameMode(a.before, b.before) || !sameMode(a.after, b.after)) return 'the edit changes what is code';
+      if ([before, after].some((l) => DIRECTIVE.test(l) || USE_DIRECTIVE.test(l))) return 'a tool directive changed';
+      if (!smallProseEdit(before, a.mask, after, b.mask, prose)) return 'not a small fix inside a comment or string';
+    }
+  }
+  return undefined;
+}
+
+const DEF_LINE = /^(\s*)(?:async\s+)?(?:def|class)\b.*:\s*(?:#.*)?$/;
+const DOCSTRING_OPEN = /^(\s*)[rRuUbBfF]{0,2}(?:"""|''')/;
+
+/**
+ * True when a hunk side surely starts in code: the hunk starts at line 1, or (Python) its first
+ * multi-line delimiter opens a docstring on the line after a `def` or `class` header, indented
+ * deeper than it. Under any other start that header would sit inside a string.
+ */
+function startsInCode(hunk: Hunk, syntax: Syntax): boolean {
+  if (hunk.old.start <= 1 && hunk.new.start <= 1) return true;
+  if (syntax.multiline.length === 0 && syntax.blockComment === undefined) return true;
+  if (syntax.doctests !== true) return false;
+  return [hunk.old.lines, hunk.new.lines].every((lines) => {
+    const first = lines.findIndex((l) => syntax.multiline.some((d) => l.includes(d)));
+    if (first < 1) return false;
+    const def = DEF_LINE.exec(lines[first - 1] as string);
+    const open = DOCSTRING_OPEN.exec(lines[first] as string);
+    return def !== null && open !== null && (open[1] as string).length > (def[1] as string).length;
+  });
+}
+
+/**
+ * Reads a hunk again from inside each multi-line string and block comment. A start state is
+ * ruled out only when both sides then leave a one-line string open; any other reading must keep
+ * the changed words out of code, and one the scanner cannot read fails.
+ */
+function safeFromEveryStart(hunk: Hunk, syntax: Syntax): boolean {
+  const starts: Mode[] = syntax.multiline.map((d) => ({ kind: 'string', close: d, multiline: true, escapes: syntax.multilineEscapes }) as const);
+  if (syntax.blockComment !== undefined) starts.push({ kind: 'block' });
+  for (const start of starts) {
+    const old = scanSide(hunk.old.lines, syntax, start);
+    const now = scanSide(hunk.new.lines, syntax, start);
+    if (old === 'unclosed' && now === 'unclosed') continue;
+    if (typeof old === 'string' || typeof now === 'string') return false;
+    if (checkBlocks(hunk, old, now, false) !== undefined) return false;
+  }
+  return true;
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
@@ -162,13 +230,17 @@ function parseHunksWithContext(patch: string): Hunk[] {
   return hunks;
 }
 
-/** Scans one side of a hunk from code. `undefined` when some line cannot be read with confidence. */
-function scanSide(lines: readonly string[], syntax: Syntax): ScannedLine[] | undefined {
+/**
+ * Scans one side of a hunk from `start`, or says why some line cannot be read with confidence.
+ * Other start states than code are scanned `lenient`ly: a `{` that never closes counts as code, not a failure.
+ */
+function scanSide(lines: readonly string[], syntax: Syntax, start: Mode): ScannedLine[] | ScanFailure {
+  const lenient = start.kind !== 'code';
   const out: ScannedLine[] = [];
-  let mode: Mode = IN_CODE;
+  let mode: Mode = start;
   for (const text of lines) {
-    const scanned = scanLine(text, mode, syntax);
-    if (scanned === undefined) return undefined;
+    const scanned = scanLine(text, mode, syntax, lenient);
+    if (typeof scanned === 'string') return scanned;
     out.push(scanned);
     mode = scanned.after;
   }
@@ -216,8 +288,8 @@ function skipInterpolation(text: string, i: number): number {
   return i;
 }
 
-/** Classifies each character of one line, starting in `before`. `undefined` when the line cannot be read. */
-function scanLine(text: string, before: Mode, syntax: Syntax): ScannedLine | undefined {
+/** Classifies each character of one line, starting in `before`, or says why the line cannot be read. */
+function scanLine(text: string, before: Mode, syntax: Syntax, lenient: boolean): ScannedLine | ScanFailure {
   const mask = new Uint8Array(text.length);
   let mode = before;
   let i = 0;
@@ -243,7 +315,12 @@ function scanLine(text: string, before: Mode, syntax: Syntax): ScannedLine | und
       }
       // Interpolated code keeps the CODE mark.
       const next = skipInterpolation(text, i);
-      if (next < 0) return undefined;
+      if (next < 0 && lenient && text[i] === '{') {
+        // Another start state: a `{` that never closes may be plain text; treat the rest as code.
+        mask.fill(CODE, i);
+        break;
+      }
+      if (next < 0) return 'unreadable';
       if (next > i) i = next;
       else mask[i++] = STRING;
       continue;
@@ -260,7 +337,7 @@ function scanLine(text: string, before: Mode, syntax: Syntax): ScannedLine | und
       i += block[0].length;
       continue;
     }
-    if (syntax.regex && text[i] === '/' && mayStartRegex(text, i)) return undefined;
+    if (syntax.regex && text[i] === '/' && mayStartRegex(text, i)) return 'unreadable';
     const multi = syntax.multiline.find((d) => text.startsWith(d, i));
     if (multi !== undefined) {
       mode = { kind: 'string', close: multi, multiline: true, escapes: syntax.multilineEscapes };
@@ -271,7 +348,7 @@ function scanLine(text: string, before: Mode, syntax: Syntax): ScannedLine | und
     if (quote !== undefined) mode = { kind: 'string', close: quote, multiline: false, escapes: true };
     i++;
   }
-  if (mode.kind === 'string' && !mode.multiline) return undefined;
+  if (mode.kind === 'string' && !mode.multiline) return 'unclosed';
   return { mask, before, after: mode };
 }
 
@@ -283,9 +360,10 @@ const isLetter = (c: string | undefined): boolean => c !== undefined && /\p{L}/u
 
 /**
  * True when `before` becomes `after` by changing whole words only, inside comments or prose
- * strings, as {@link typoOnlyEdit} describes. The masks come from {@link scanLine}.
+ * strings, as {@link typoOnlyEdit} describes. The masks come from {@link scanLine}. Without
+ * `prose`, any comment or string text will do.
  */
-function smallProseEdit(before: string, beforeMask: Uint8Array, after: string, afterMask: Uint8Array): boolean {
+function smallProseEdit(before: string, beforeMask: Uint8Array, after: string, afterMask: Uint8Array, prose: boolean): boolean {
   if (before === after) return false;
   let start = 0;
   const shorter = Math.min(before.length, after.length);
@@ -300,7 +378,7 @@ function smallProseEdit(before: string, beforeMask: Uint8Array, after: string, a
     endBefore++;
     endAfter++;
   }
-  if (!insideProse(before, beforeMask, start, endBefore) || !insideProse(after, afterMask, start, endAfter)) return false;
+  if (!insideText(before, beforeMask, start, endBefore, prose) || !insideText(after, afterMask, start, endAfter, prose)) return false;
   const a = before.slice(start, endBefore).split(/(\p{L}+)/u);
   const b = after.slice(start, endAfter).split(/(\p{L}+)/u);
   if (a.length !== b.length) return false;
@@ -316,22 +394,36 @@ function smallProseEdit(before: string, beforeMask: Uint8Array, after: string, a
 }
 
 /**
- * True when every character in `[from, to)` is comment or string text, and each string run it
- * touches reads as prose (contains a space), so `"user"` to `"users"` is not taken for a typo.
+ * True when every character in `[from, to)` is comment or string text and, with `prose`, each
+ * string run it touches reads as prose (see {@link looksLikeProse}), so `"user"` to `"users"` or a
+ * query or shell command is not taken for a typo.
  */
-function insideProse(text: string, mask: Uint8Array, from: number, to: number): boolean {
+function insideText(text: string, mask: Uint8Array, from: number, to: number, prose: boolean): boolean {
   for (let i = from; i < to; i++) {
     if (mask[i] === CODE) return false;
-    if (mask[i] === STRING) {
+    if (prose && mask[i] === STRING) {
       let a = i;
       let b = i;
       while (a > 0 && mask[a - 1] === STRING) a--;
       while (b < text.length && mask[b] === STRING) b++;
-      if (!/\s/.test(text.slice(a, b))) return false;
+      if (!looksLikeProse(text.slice(a, b))) return false;
       i = b - 1;
     }
   }
   return true;
+}
+
+const CODE_PUNCTUATION = /[=<>|&;$\\{}`#@*]|(?:^|\s)--?[A-Za-z]/;
+const SQL = /\bselect\b.*\bfrom\b|\binsert\s+into\b|\bupdate\b.*\bset\b|\bdelete\s+from\b|\b(?:create|drop|alter)\s+(?:table|index|view)\b/i;
+const SHELL = /^\s*(?:sudo|git|npm|npx|pnpm|yarn|node|deno|bun|python3?|pip3?|go|cargo|make|docker|kubectl|helm|sh|bash|zsh|rm|cp|mv|curl|wget|chmod|chown|ssh|scp|tar|apt|apt-get|brew)\s/;
+
+/**
+ * True when a string literal's text reads as a sentence rather than data: it has a space, no code
+ * punctuation (`=`, `<`, `|`, `;`, `$`, braces, `#`, `@`, `*`) or command-line flags, and is not shaped like an SQL statement or a shell command.
+ * A heuristic; it is meant to fail closed on the obvious cases.
+ */
+export function looksLikeProse(text: string): boolean {
+  return /\s/.test(text) && !CODE_PUNCTUATION.test(text) && !SQL.test(text) && !SHELL.test(text);
 }
 
 /** True when two words differ by at most {@link MAX_WORD_EDITS} edits (optimal string alignment distance). */
