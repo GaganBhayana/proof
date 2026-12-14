@@ -81,11 +81,13 @@ export interface TriageInputs {
 /** Runs every pure check on a PR and scores it. Shared by {@link runPipeline} and the eval harness. */
 export function triagePr(inputs: TriageInputs, policy: Policy = DEFAULT_POLICY): { readonly checks: CheckResult[]; readonly score: Score } {
   const { pr, issues } = inputs;
+  const scope = analyzeScope(pr.files);
   const signals: ScoreSignals = {
     linkedIssues: pr.linkedIssues,
     ...(issues.length > 0 ? { issueMatch: matchIssues(issues, pr.files).score } : {}),
     tests: analyzeTests(pr.files),
-    churn: analyzeScope(pr.files).churn,
+    churn: scope.churn,
+    docsOnly: scope.docsOnly,
     ci: ciState(pr.checks),
     rules: evaluateRules(extractContributingRules(inputs.ruleSources), pr),
     provenance: analyzeProvenance(pr.commitMessages),

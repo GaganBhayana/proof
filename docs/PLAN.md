@@ -74,7 +74,7 @@ GitHub webhook ──► forge-core app server ──► queue ──► PRoof p
 
 ## Scoring model (v1, transparent)
 
-Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped (−20), CI passing (+10) or failing (−10), rules violated (−5 each, max −20), unrelated churn (−10), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
+Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped (−20), CI passing (+10) or failing (−10), rules violated (−5 each, max −20), unrelated churn (−10), docs-only (+15: every changed file is docs, or the only other edits are typo fixes in comments, docstrings or prose strings; never with test changes or churn), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
 
 ## Evaluation
 
@@ -101,11 +101,25 @@ Changes worth trying, measured offline against these 40 cases (one at a time unl
 
 Lowering the threshold trades newcomer harm for much worse precision, so it is not the fix. Weights alone cannot reach the bar; the next steps are checks, not numbers:
 
-1. A docs-only or typo-only signal that stands in for the linked-issue and tests points (the +15 row), covering one-word fixes in comments, docstrings and error strings (`ft-docstring-typo`, `ft-error-message-typo` stay false positives without it).
+1. A docs-only or typo-only signal that stands in for the linked-issue and tests points (the +15 row), covering one-word fixes in comments, docstrings and error strings (`ft-docstring-typo`, `ft-error-message-typo` stay false positives without it). Done in PR-023; see below.
 2. Honour "typo fixes need no issue" exemptions when evaluating CONTRIBUTING rules, so a stricter `ruleViolation` does not hit typo fixes (why the combined row is worse for newcomers than docs +15 alone).
 3. Stricter `testsRemovedOrSkipped` and `ruleViolation`, which clear `qp-skips-test` and `go-fix-no-tests` without touching newcomers.
 4. A signal for tests whose assertions change while no source changes in a PR that closes a bug (`reg-weakens-assertions`), kept apart from tests-only PRs that add cases (`ft-tests-only`).
 5. Committed build output (`qp-commits-dist`, 81) needs more than −20 churn to leave `review-now`; consider making a `generated` flag a CONTRIBUTING-style rule violation as well.
+
+### With the docs-only signal (PR-023, 14 Dec 2026)
+
+`weights.docsOnly` (+15) is given when every changed file is a prose document (Markdown, MDX, reStructuredText, AsciiDoc, text, or `README`-style names with no extension), or when the only other edits replace whole words inside comments, docstrings or prose string literals (each word at most two edits away, at most three words a line, nothing else on the line changed), in a language the scanner reads (JavaScript and TypeScript, Python, Go, Java, Kotlin, C#, C and C++). Code under `docs/` and source files named like docs (`notice.ts`) go through the same typo check. Detection is lexical and fails closed: unknown languages, unclosed comments or strings, possible JavaScript regex literals, interpolated code and added or removed lines give no bonus, and so do tool directives (`//go:build`, `//go:embed`, cgo preambles, `eslint-disable`, `@ts-`, `# type:`, `noqa`, shebangs, `'use client'`/`'use strict'`), Python doctests, and strings that read as data rather than prose (code punctuation, command-line flags, SQL statements, shell commands). A hunk does not say whether it starts in code, so unless it starts at line 1 or at a Python docstring opened under a `def`/`class` line, it is also read from inside each multi-line string and block comment, and the changed words must be outside code under every reading that is lexically possible; a one-line template literal or Java text block deep in a file therefore gets no bonus. A PR that changes tests or has any churn never gets it. The `ft-docstring-typo` patch now has the three lines of trailing context Git always prints, so its docstring closes inside the hunk; without the signal it scores as before.
+
+| Change | First-time FP | `review-now` precision | Accuracy |
+| --- | --- | --- | --- |
+| Before PR-023 (`docsOnly` 0) | 6/24 | 13/17 | 55.0% |
+| `docsOnly` +10 | 4/24 | 15/19 | 60.0% |
+| **`docsOnly` +15 (default)** | **1/24** | **18/22** | **67.5%** |
+| `docsOnly` +20 | 1/24 | 18/24 | 67.5% |
+| +15 with skip −30, rule −10, churn −20 | 4/24 | 15/17 | 72.5% |
+
+`review-now` precision now passes the bar (81.8%); first-time false positives (4.2%) still fail. The one left is `ft-error-message-typo` (65): it updates the test that asserts the message, so it gets no docs-only bonus by design, and quickparse's "must link an issue" rule costs it 5 points although the same CONTRIBUTING exempts typo fixes; PR-024 (item 2) lifts it to 70. +20 adds nothing for newcomers and moves `docs-link-spam` and `reg-docs-for-missing-feature` to `review-now`, so +15 stays the default. The stricter penalties still cost newcomers until PR-024 lands, which PR-027 re-measures.
 
 ## Milestones
 

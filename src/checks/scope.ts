@@ -1,4 +1,5 @@
 import type { Evidence, PrFile } from '../types.ts';
+import { typoOnlyEdit } from './typo.ts';
 
 /** Kinds of changed file, by path. */
 export const FILE_CLASSES = ['source', 'test', 'docs', 'config', 'lockfile', 'generated', 'vendored', 'ci'] as const;
@@ -38,11 +39,25 @@ export interface ChurnFlag {
   readonly evidence: readonly Evidence[];
 }
 
+/**
+ * Whether a PR only changes documentation or fixes typos, and so cannot earn the linked-issue
+ * and tests points a code change would. `basis` says which: every file is docs, or the non-docs
+ * files only fix typos in comments, docstrings or string literals (see `typoOnlyEdit`).
+ */
+export interface DocsOnlySignal {
+  readonly docsOnly: boolean;
+  readonly basis?: 'docs' | 'typo';
+  /** Why the PR does or does not qualify. Never quotes the PR. */
+  readonly message: string;
+  readonly evidence: readonly Evidence[];
+}
+
 /** Result of {@link analyzeScope}. */
 export interface ScopeReport {
   readonly files: readonly ClassifiedFile[];
   readonly totals: ScopeTotals;
   readonly churn: readonly ChurnFlag[];
+  readonly docsOnly: DocsOnlySignal;
 }
 
 /** Size limits for the `large-diff` flag. */
@@ -282,5 +297,47 @@ export function analyzeScope(files: readonly PrFile[], options: ScopeOptions = {
     churn.push({ kind: 'large-diff', message: 'diff is larger than the review size limit', evidence });
   }
 
-  return { files: classified, totals, churn };
+  return { files: classified, totals, churn, docsOnly: docsOnlySignal(files, classified, churn) };
+}
+
+/**
+ * Classes whose files may qualify through typo fixes; tests, lockfiles, generated and vendored files
+ * never do. A `docs` file that is not a prose document (code under `docs/`, `notice.ts`) is checked
+ * like source.
+ */
+const TYPO_CLASSES: ReadonlySet<FileClass> = new Set(['source', 'config', 'ci', 'docs']);
+/** Prose documents, which qualify whatever changes: markup files, and the usual names with no extension. */
+const PROSE_DOC = /\.(?:md|mdx|markdown|rst|adoc|txt)$|^(?:readme|changelog|license|licence|contributing|authors|notice|copying)$/;
+
+const isProseDoc = (file: ClassifiedFile): boolean => file.fileClass === 'docs' && PROSE_DOC.test(file.path.toLowerCase().split('/').pop() ?? '');
+/** File statuses that keep the path, so a rename or a new file is never a typo fix. */
+const EDITED: ReadonlySet<PrFile['status']> = new Set(['modified', 'changed']);
+
+const notDocsOnly = (message: string, evidence: readonly Evidence[] = []): DocsOnlySignal => ({ docsOnly: false, message, evidence });
+
+/**
+ * The docs-only signal: true when every changed file is a prose document, or when each other file only fixes
+ * typos in comments, docstrings or prose strings. Never true for a PR that changes tests or has any
+ * unrelated churn, and false for an empty PR.
+ */
+function docsOnlySignal(files: readonly PrFile[], classified: readonly ClassifiedFile[], churn: readonly ChurnFlag[]): DocsOnlySignal {
+  if (files.length === 0) return notDocsOnly('No files changed');
+  if (churn.length > 0) return notDocsOnly('Has unrelated churn');
+  const tests = classified.filter((f) => f.fileClass === 'test');
+  if (tests.length > 0) return notDocsOnly('Changes tests', tests.map((f) => ({ note: 'test file changed', file: f.path })));
+  const evidence: Evidence[] = [];
+  for (const [i, file] of files.entries()) {
+    const fileClass = classified[i]?.fileClass;
+    if (classified[i] !== undefined && isProseDoc(classified[i])) continue;
+    const typo = fileClass !== undefined && TYPO_CLASSES.has(fileClass) && EDITED.has(file.status) ? typoOnlyEdit(file.path, file.patch) : undefined;
+    if (typo === undefined || !typo.ok) {
+      return notDocsOnly('Changes more than documentation and typos', [{ note: typo?.reason ?? `${fileClass ?? 'unknown'} file changed`, file: file.path }]);
+    }
+    for (const line of typo.lines) evidence.push({ note: 'typo fixed in a comment or string', file: file.path, line });
+  }
+  const docs = classified.filter(isProseDoc).length;
+  if (evidence.length === 0) {
+    return { docsOnly: true, basis: 'docs', message: `Only changes documentation (${plural(docs, 'file')})`, evidence: [] };
+  }
+  return { docsOnly: true, basis: 'typo', message: 'Only changes documentation and fixes typos in comments or strings', evidence };
 }

@@ -198,7 +198,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: the harness test loads all 40 cases; a test covers the launch-bar section for a passing and a failing result.
 
 ### PR-023 Docs-only and typo-fix signal
-- Status: todo
+- Status: done (PR #26)
 - Size: M
 - Depends on: PR-003, PR-009
 - Goal: a `docsOnly` signal in `src/checks/scope.ts`: true when every changed file is `docs`, or when every changed line in non-docs files sits in a comment, docstring or string literal and each changed line differs from its old line by a small edit (a typo fix). It scores a new `weights.docsOnly` bonus (default +15) that stands in for the linked-issue and tests points such a PR cannot earn, and is never given to a PR that also changes tests or has unrelated churn. Comment and string detection is lexical, per file extension (`//`, `#`, `/* */`, `"""`, quotes), and fails closed: an unknown language or an unclosed comment gives no bonus. Item 1 of PLAN's launch-bar gap.

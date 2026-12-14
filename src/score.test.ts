@@ -174,6 +174,35 @@ describe('signalChecks', () => {
     const p = policy({ checks: { 'linked-issue': false, tests: false } });
     assert.deepEqual(signalChecks(strong, p).map((c) => c.id), ['match', 'ci', 'scope.churn', 'rules.issue-required']);
   });
+
+  describe('docs-only', () => {
+    const docs: ScoreSignals = {
+      linkedIssues: [],
+      tests: noTests,
+      churn: [],
+      ci: 'passing',
+      docsOnly: { docsOnly: true, basis: 'docs', message: 'Only changes documentation (1 file)', evidence: [] },
+    };
+
+    it('lifts a docs-only PR with green CI and no issue to review-now with +15', () => {
+      const checks = signalChecks(docs);
+      const result = checks.find((c) => c.id === 'scope.docs-only');
+      assert.deepEqual([result?.passed, result?.points, result?.message], [true, 15, 'Only changes documentation (1 file)']);
+      assert.deepEqual([scoreChecks(checks).score, scoreChecks(checks).priority], [75, 'review-now']);
+    });
+
+    it('gives no result when the PR is not docs-only, so the card has no tip for it', () => {
+      const checks = signalChecks({ ...docs, docsOnly: { docsOnly: false, message: 'Changes tests', evidence: [] } });
+      assert.equal(checks.some((c) => c.id === 'scope.docs-only'), false);
+    });
+
+    it('follows the policy weight and the scope switch', () => {
+      assert.equal(signalChecks(docs, policy({ weights: { docsOnly: 5 } })).find((c) => c.id === 'scope.docs-only')?.points, 5);
+      assert.equal(signalChecks(docs, policy({ checks: { scope: false } })).some((c) => c.id.startsWith('scope.')), false);
+      const scored = scoreChecks(signalChecks(docs), policy({ checks: { scope: false } }));
+      assert.equal(scored.breakdown.some((line) => line.id === 'scope.docs-only'), false);
+    });
+  });
 });
 
 describe('provenance', () => {

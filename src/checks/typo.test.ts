@@ -1,0 +1,162 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { looksLikeProse, syntaxFor, typoOnlyEdit } from './typo.ts';
+
+/** Builds a one-hunk patch: lines starting with `-` or `+` are changes, the rest context. */
+const hunk = (start: number, ...lines: string[]): string =>
+  [`@@ -${start},${lines.length} +${start},${lines.length} @@`, ...lines.map((l) => (l.startsWith('-') || l.startsWith('+') ? l : ` ${l}`))].join('\n');
+
+const docstringTypo = hunk(
+  39,
+  'def read_csv(path, sep=","):',
+  '    """Read a CSV file into a frame.',
+  '',
+  '-    sep: the field delimeter, a comma by default.',
+  '+    sep: the field delimiter, a comma by default.',
+  '    """',
+  '    with open(path, newline="") as f:',
+);
+
+const accepted: ReadonlyArray<[string, string, string, readonly number[]]> = [
+  ['a docstring typo', 'tidyframe/io.py', docstringTypo, [42]],
+  [
+    'an error-message typo in a template literal at the top of a file',
+    'src/errors.ts',
+    hunk(1, 'export function unknownUnit(unit: string) {', '-  return new RangeError(`Unknwon unit: ${unit}`);', '+  return new RangeError(`Unknown unit: ${unit}`);', '}'),
+    [2],
+  ],
+  ['an error-message typo in a quoted string', 'src/errors.js', hunk(1, '-throw new Error("could not recieve data");', '+throw new Error("could not receive data");'), [1]],
+  [
+    'a quoted error message deep in a file',
+    'src/errors.js',
+    hunk(40, 'function read(path) {', '-  throw new Error("could not recieve data [retry later]");', '+  throw new Error("could not receive data [retry later]");', '}'),
+    [41],
+  ],
+  [
+    'a docstring that could only be read from code (an apostrophe rules out starting in a string)',
+    'app/users.py',
+    hunk(50, '    name = lookup(uid)', '-    # the user\'s naem', '+    # the user\'s name', '    return name'),
+    [51],
+  ],
+  ['a line comment typo', 'cmd/main.go', hunk(7, '-\t// Defualt to the current directory.', '+\t// Default to the current directory.', '\tdir := "."'), [7]],
+  ['a Python comment typo after code', 'app/cli.py', hunk(3, '-x = parse(arg)  # retrun early on bad input', '+x = parse(arg)  # return early on bad input'), [3]],
+  [
+    'a block comment typo',
+    'src/lib.c',
+    hunk(10, '/*', '- * Teh buffer is freed by the caller.', '+ * The buffer is freed by the caller.', ' */', 'void f(void);'),
+    [11],
+  ],
+  ['two typos on one line', 'src/a.ts', hunk(1, '-// Units are seperate; an error occured here.', '+// Units are separate; an error occurred here.'), [1]],
+  ['a Java text block', 'src/Help.java', hunk(1, 'String help = """', '-    Usage: tool [optoins]', '+    Usage: tool [options]', '    """;'), [2]],
+  ['a Go raw string', 'cmd/help.go', hunk(1, 'const usage = `', '-Prints the curent version.', '+Prints the current version.', '`'), [2]],
+  ['a comment typo in docs code', 'docs/conf.py', hunk(5, '-# Teh theme for the site.', '+# The theme for the site.', 'html_theme = "furo"'), [5]],
+  ['CRLF line endings', 'src/a.ts', '@@ -1,2 +1,2 @@\r\n-// we recieve it\r\n+// we receive it\r\n const x = 1;', [1]],
+];
+
+describe('typoOnlyEdit accepts', () => {
+  for (const [name, path, patch, lines] of accepted) {
+    it(name, () => {
+      assert.deepEqual(typoOnlyEdit(path, patch), { ok: true, lines });
+    });
+  }
+});
+
+const MAYBE_CODE = 'the change may be code if the hunk starts inside a comment or string';
+const DIRECTIVE = 'a tool directive changed';
+const NOT_PROSE = 'not a small fix inside a comment or string';
+
+const rejected: ReadonlyArray<[string, string, string | undefined, string]> = [
+  [
+    'a code change hidden after a comment in the same line',
+    'src/retry.ts',
+    hunk(1, '/**', '- * Retry the reqeust once. */ const retry = isIdempotnt(req); /*', '+ * Retry the request once. */ const retry = isIdempotent(req); /*', ' */'),
+    'not a small fix inside a comment or string',
+  ],
+  ['a code change after a comment marker inside a string', 'src/a.ts', hunk(1, '-const s = "/* not a comment"; recieve();', '+const s = "/* not a comment"; receive();'), 'not a small fix inside a comment or string'],
+  ['an identifier change in code', 'src/a.ts', hunk(1, '-const allow = check(usr);', '+const allow = check(user);'), 'not a small fix inside a comment or string'],
+  ['a one-word string that is a value, not prose', 'src/roles.ts', hunk(1, '-const role = "user";', '+const role = "users";'), 'not a small fix inside a comment or string'],
+  ['a changed number in a comment', 'src/a.ts', hunk(1, '-// wait 30 seconds', '+// wait 300 seconds'), 'not a small fix inside a comment or string'],
+  ['a word changed by more than two edits', 'src/a.ts', hunk(1, '-// the fast path', '+// the slow path'), 'not a small fix inside a comment or string'],
+  ['more than three words changed on a line', 'src/a.ts', hunk(1, '-// teh quik browm foz jumps', '+// the quick brown fox jumps'), 'not a small fix inside a comment or string'],
+  ['an interpolated name', 'src/a.ts', hunk(1, '-log(`hello ${ name } there`);', '+log(`hello ${ nmae } there`);'), 'not a small fix inside a comment or string'],
+  ['a Kotlin $name template', 'src/A.kt', hunk(1, '-println("hello $name there")', '+println("hello $nmae there")'), 'not a small fix inside a comment or string'],
+  ['a Python format field', 'app/a.py', hunk(1, '-print(f"hello {name} there")', '+print(f"hello {nmae} there")'), 'not a small fix inside a comment or string'],
+  ['a line comment turned into a block comment', 'src/a.ts', hunk(1, '-// recieve', '+/* receive */'), 'not a small fix inside a comment or string'],
+  ['an unclosed block comment', 'src/a.c', hunk(1, '/*', '- * recieve the data', '+ * receive the data'), 'unclosed comment or string'],
+  ['an edit that closes a comment early', 'src/a.c', hunk(1, '/*', '- * keep this */', '+ * keep this', ' run(); */'), 'the edit changes what is code'],
+  ['an unclosed string on one line', 'src/a.ts', hunk(1, '-const s = "recieve', '+const s = "receive'), 'cannot read the code around the change'],
+  ['a possible regular expression literal', 'src/a.ts', hunk(1, 'const q = /"/g; // see', '-const t = "a recieve b";', '+const t = "a receive b";'), 'cannot read the code around the change'],
+  ['an added line', 'src/a.ts', hunk(1, '// one', '+// two'), 'lines added or removed'],
+  ['a removed line', 'src/a.ts', hunk(1, '-// one', '// two'), 'lines added or removed'],
+  ['an unchanged line', 'src/a.ts', hunk(1, '-// one', '+// one'), 'not a small fix inside a comment or string'],
+  ['an unknown extension', 'lib/parser.rb', hunk(1, '-# recieve', '+# receive'), 'language not recognised'],
+  ['a file with no extension', 'bin/run', hunk(1, '-# recieve', '+# receive'), 'language not recognised'],
+  ['a missing patch', 'src/a.ts', undefined, 'no patch'],
+  ['a patch with no changes', 'src/a.ts', '@@ -1,1 +1,1 @@\n // one', 'no changed lines'],
+  // A hunk does not say whether it starts in code; these change code if it starts inside a string or comment.
+  [
+    'a code change below a docstring the hunk starts inside',
+    'app/limits.py',
+    hunk(20, '    The limit is the larger of the two.', '    """', '    limit = max(a, b)', '-    return max(limit, cap)', '+    return min(limit, cap)', '', 'def g():', '    """Docstring for g.'),
+    MAYBE_CODE,
+  ],
+  [
+    'a code change below a template literal the hunk starts inside',
+    'src/q.ts',
+    hunk(10, '  WHERE id = 1', '`', '-  await grant(user)', '+  await grant(usr)', 'const help = `'),
+    MAYBE_CODE,
+  ],
+  [
+    'a one-line template literal deep in a file',
+    'src/errors.ts',
+    hunk(4, 'export function unknownUnit(unit: string) {', '-  return new RangeError(`Unknwon unit: ${unit}`);', '+  return new RangeError(`Unknown unit: ${unit}`);', '}'),
+    MAYBE_CODE,
+  ],
+  ['a Java text block deep in a file', 'src/Help.java', hunk(20, 'String help = """', '-    Usage: tool [optoins]', '+    Usage: tool [options]', '    """;'), MAYBE_CODE],
+  [
+    'a code change after a URL in a block comment the hunk starts inside',
+    'src/a.c',
+    hunk(8, '-  * See https://example.com */ int ok = is_admin(u);', '+  * See https://example.com */ int ok = is_admn(u);', 'int x = 1;'),
+    MAYBE_CODE,
+  ],
+  ['a Python doctest', 'app/m.py', hunk(1, 'def f(a, b):', '    """Larger of two.', '', '-    >>> max(1, 2)', '+    >>> min(1, 2)', '    2', '    """'), 'doctest in the change'],
+  ['a doctest expected output', 'app/m.py', hunk(1, '    >>> greet()', '-    hello wrold', '+    hello world'), 'doctest in the change'],
+  ['a Go build constraint', 'cmd/x_linux.go', hunk(1, '-//go:build linux', '+//go:build linus', '', 'package main'), DIRECTIVE],
+  ['a Go embed directive', 'web/assets.go', hunk(3, '-//go:embed static', '+//go:embed statik', 'var files embed.FS'), DIRECTIVE],
+  ['a cgo preamble', 'c/x.go', hunk(1, '-// #include <stdlib.h>', '+// #include <stdlob.h>', 'import "C"'), DIRECTIVE],
+  ['an eslint directive', 'src/a.ts', hunk(1, '-// eslint-disable-next-line no-eval', '+// eslint-disable-next-line no-evil', 'eval(x);'), DIRECTIVE],
+  ['a TypeScript directive', 'src/a.ts', hunk(1, '-// @ts-expect-error the type is wrong', '+// @ts-expect-error the type is wrnog', 'f(x);'), DIRECTIVE],
+  ['a Python type comment', 'app/t.py', hunk(1, '-x = f()  # type: ignore', '+x = f()  # type: ignored'), DIRECTIVE],
+  ['a noqa comment', 'app/t.py', hunk(1, '-import os  # noqa: unused import', '+import os  # noqa: unused imprt'), DIRECTIVE],
+  ['a shebang', 'app/t.py', hunk(1, '-#!/usr/bin/env python', '+#!/usr/bin/env pyhton', 'import os'), DIRECTIVE],
+  ["a 'use client' directive", 'app/page.tsx', hunk(1, "-'use client';", "+'use clinet';", '', "import x from 'y';"), DIRECTIVE],
+  ["a 'use strict' directive", 'lib/a.js', hunk(1, "-'use strict';", "+'use stric';", '', 'module.exports = 1;'), DIRECTIVE],
+  ['an SQL query', 'app/db.py', hunk(1, '-q = "SELECT id FROM users WHERE active"', '+q = "SELECT id FROM user WHERE active"'), NOT_PROSE],
+  ['a shell command', 'src/run.ts', hunk(1, '-exec("git push origin main");', '+exec("git push origin maim");'), NOT_PROSE],
+  ['a command-line flag', 'src/run.ts', hunk(1, '-run("build the site --verbse");', '+run("build the site --verbose");'), NOT_PROSE],
+  ['a string with code punctuation', 'src/a.ts', hunk(1, '-const sel = "div.item > span";', '+const sel = "div.item > spam";'), NOT_PROSE],
+];
+
+describe('typoOnlyEdit rejects', () => {
+  for (const [name, path, patch, reason] of rejected) {
+    it(name, () => {
+      assert.deepEqual(typoOnlyEdit(path, patch), { ok: false, reason });
+    });
+  }
+});
+
+describe('looksLikeProse', () => {
+  it('takes sentences, including brackets, colons and parentheses, and refuses data', () => {
+    for (const text of ['could not receive data', 'Usage: tool [options]', 'value (optional) is 100% wrong', "can't read the file"]) assert.ok(looksLikeProse(text), text);
+    for (const text of ['user', 'a=b c', 'select name from users', 'insert into t values', 'npm run build', 'rm -rf build', 'run it --force', 'see #12 now', 'Hello ${name}']) {
+      assert.equal(looksLikeProse(text), false, text);
+    }
+  });
+});
+
+describe('syntaxFor', () => {
+  it('knows common languages by extension, ignoring case, and nothing else', () => {
+    for (const path of ['a.ts', 'b.TSX', 'c.py', 'd.go', 'e.java', 'f.kt', 'g.cs', 'h.cpp', 'i.h', 'j.mjs']) assert.ok(syntaxFor(path), path);
+    for (const path of ['a.rb', 'b.sh', 'c.json', 'd.yml', 'e.rs', 'Makefile', '.ts']) assert.equal(syntaxFor(path), undefined, path);
+  });
+});

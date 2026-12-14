@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PrFile } from '../types.ts';
 import {
@@ -244,4 +244,70 @@ test('an empty file list gives zero totals and no flags', () => {
   assert.equal(report.totals.files, 0);
   assert.equal(report.totals.reviewableLines, 0);
   assert.deepEqual(report.churn, []);
+});
+
+describe('docsOnly', () => {
+  const readmeFix = makeFile('README.md', { additions: 1, deletions: 1, patch: '@@ -10,2 +10,2 @@\n \n-You will recieve a number.\n+You will receive a number.' });
+  const linkFix = makeFile('docs/getting-started.md', {
+    additions: 1,
+    deletions: 1,
+    patch: '@@ -30,1 +30,1 @@\n-Read the [style guide](./styleguide.md).\n+Read the [style guide](./style.md).',
+  });
+  const typoPatch = '@@ -3,2 +3,2 @@\n-// Retrun the parsed value.\n+// Return the parsed value.\n export function parse() {}';
+  const commentTypo = makeFile('src/parse.ts', { additions: 1, deletions: 1, patch: typoPatch });
+  const signal = (files: PrFile[]) => analyzeScope(files).docsOnly;
+
+  it('is true for a README typo fix and a docs link fix, with no evidence to list', () => {
+    assert.deepEqual(signal([readmeFix]), { docsOnly: true, basis: 'docs', message: 'Only changes documentation (1 file)', evidence: [] });
+    assert.deepEqual(signal([readmeFix, linkFix]).message, 'Only changes documentation (2 files)');
+  });
+
+  it('is true for docs plus typo fixes in source comments, naming each fixed line', () => {
+    assert.deepEqual(signal([readmeFix, commentTypo]), {
+      docsOnly: true,
+      basis: 'typo',
+      message: 'Only changes documentation and fixes typos in comments or strings',
+      evidence: [{ note: 'typo fixed in a comment or string', file: 'src/parse.ts', line: 3 }],
+    });
+  });
+
+  it('is false for a docs change plus a lockfile, with or without its manifest', () => {
+    assert.deepEqual(signal([readmeFix, makeFile('package-lock.json')]).message, 'Has unrelated churn');
+    const withManifest = signal([readmeFix, makeFile('package.json', { patch: '@@ -2,1 +2,1 @@\n-  "version": "1.0.0"\n+  "version": "1.0.1"' }), makeFile('package-lock.json')]);
+    assert.deepEqual([withManifest.docsOnly, withManifest.evidence], [false, [{ note: 'language not recognised', file: 'package.json' }]]);
+  });
+
+  it('is false when the PR also changes tests, even a typo in a test', () => {
+    const testTypo = makeFile('test/parse.test.ts', { patch: '@@ -1,1 +1,1 @@\n-// recieve\n+// receive' });
+    assert.deepEqual(signal([readmeFix, testTypo]), {
+      docsOnly: false,
+      message: 'Changes tests',
+      evidence: [{ note: 'test file changed', file: 'test/parse.test.ts' }],
+    });
+  });
+
+  it('is false for a code change, a file of an unknown language, a renamed file and a vendored file', () => {
+    const code = makeFile('src/parse.ts', { patch: '@@ -1,1 +1,1 @@\n-return a;\n+return b;' });
+    assert.equal(signal([readmeFix, code]).docsOnly, false);
+    assert.deepEqual(signal([makeFile('lib/a.rb', { patch: '@@ -1,1 +1,1 @@\n-# recieve\n+# receive' })]).evidence, [{ note: 'language not recognised', file: 'lib/a.rb' }]);
+    assert.equal(signal([{ ...commentTypo, status: 'renamed', previousPath: 'src/old.ts' }]).docsOnly, false);
+    assert.deepEqual(signal([makeFile('vendor/x/a.go', { patch: typoPatch })]).evidence, [{ note: 'vendored file changed', file: 'vendor/x/a.go' }]);
+  });
+
+  it('checks code under docs/ and files named like docs (notice.ts) as source, not as documentation', () => {
+    const logic = '@@ -1,1 +1,1 @@\n-if (isAdmin(u)) return deny();\n+if (isAdmin(u)) return allow();';
+    for (const path of ['internal/docs/server.go', 'docs/conf.py', 'src/notice.ts', 'app/authors.py']) {
+      const result = signal([makeFile(path, { patch: logic })]);
+      assert.deepEqual([result.docsOnly, result.evidence], [false, [{ note: 'not a small fix inside a comment or string', file: path }]], path);
+    }
+    const confTypo = makeFile('docs/conf.py', { patch: '@@ -3,1 +3,1 @@\n-# Teh theme.\n+# The theme.' });
+    assert.deepEqual([signal([confTypo]).basis, signal([confTypo, readmeFix]).message], ['typo', 'Only changes documentation and fixes typos in comments or strings']);
+    assert.deepEqual(signal([makeFile('NOTICE', { patch: '@@ -1,1 +1,1 @@\n-Copyrigth\n+Copyright' })]).basis, 'docs');
+  });
+
+  it('is false with formatting churn or a large diff, and for an empty PR', () => {
+    assert.equal(signal([readmeFix, makeFile('src/a.ts', { patch: patches.reindent })]).docsOnly, false);
+    assert.equal(signal([makeFile('docs/big.md', { additions: 2000 })]).docsOnly, false);
+    assert.deepEqual(signal([]), { docsOnly: false, message: 'No files changed', evidence: [] });
+  });
 });

@@ -1,5 +1,5 @@
 import type { ProvenanceReport } from './checks/provenance.ts';
-import type { ChurnFlag } from './checks/scope.ts';
+import type { ChurnFlag, DocsOnlySignal } from './checks/scope.ts';
 import type { TestSignals } from './checks/tests.ts';
 import { DEFAULT_POLICY, type CheckName, type Policy, type Priority } from './policy.ts';
 import type { CheckOutcome, CheckResult, Evidence, LinkedIssueRef } from './types.ts';
@@ -17,6 +17,8 @@ export interface ScoreSignals {
   readonly issueMatch?: number;
   readonly tests?: TestSignals;
   readonly churn?: readonly ChurnFlag[];
+  /** From `analyzeScope`; scored only when `docsOnly` is true. */
+  readonly docsOnly?: DocsOnlySignal;
   readonly ci?: CiState;
   /** True when the repro fails on the base commit and passes on the head commit. */
   readonly reproVerified?: boolean;
@@ -62,7 +64,8 @@ export function ciState(checks: readonly CheckOutcome[]): CiState {
  * Turns signals into `CheckResult`s whose points come from the policy weights.
  * Only checks enabled in `policy.checks` produce results. A linked issue earns its
  * bonus only through a closing keyword (`fixes #12`); a bare mention is too weak.
- * The match bonus is `weights.issueMatch` scaled by the 0–1 match.
+ * The match bonus is `weights.issueMatch` scaled by the 0–1 match. A docs-only PR earns
+ * `weights.docsOnly` as `scope.docs-only`; other PRs get no result for it.
  */
 export function signalChecks(signals: ScoreSignals, policy: Policy = DEFAULT_POLICY): CheckResult[] {
   const w = policy.weights;
@@ -104,6 +107,10 @@ export function signalChecks(signals: ScoreSignals, policy: Policy = DEFAULT_POL
     const churn = signals.churn;
     const message = churn.length > 0 ? churn.map((c) => c.message).join('; ') : 'No unrelated churn';
     add('scope.churn', churn.length === 0, churn.length > 0 ? w.unrelatedChurn : 0, message, churn.flatMap((c) => c.evidence));
+  }
+  // Only a docs-only PR gets a result: a code change is not short of anything here, so there is no tip to give.
+  if (on.scope && signals.docsOnly?.docsOnly === true) {
+    add('scope.docs-only', true, w.docsOnly, signals.docsOnly.message, signals.docsOnly.evidence);
   }
   if (on.reproduce && signals.reproVerified !== undefined) {
     const verified = signals.reproVerified;
