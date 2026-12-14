@@ -29,6 +29,11 @@ export interface Weights {
   readonly unrelatedChurn: number;
   /** Repro fails on the base commit and passes on the head commit. */
   readonly reproVerified: number;
+  /**
+   * A PR that only changes docs or fixes typos in comments and strings. Stands in for the
+   * linked-issue and tests points such a PR cannot earn; never given with test changes or churn.
+   */
+  readonly docsOnly: number;
 }
 
 /** Which authors count as external; PRoof only triages their PRs. */
@@ -94,6 +99,7 @@ export const DEFAULT_POLICY: Policy = deepFreeze({
     rulesTotalMin: -20,
     unrelatedChurn: -10,
     reproVerified: 20,
+    docsOnly: 15,
   },
   thresholds: { 'review-now': 70, 'needs-info': 40 },
   labels: { 'review-now': 'proof: review-now', 'needs-info': 'proof: needs-info', 'low-evidence': 'proof: low-evidence' },

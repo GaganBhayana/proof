@@ -297,6 +297,15 @@ describe('dataset', () => {
     }
   });
 
+  it('ranks the newcomer docs and typo fixes review-now through the docs-only signal, but not docs spam', () => {
+    for (const id of ['qp-first-timer-typo', 'ft-readme-typo-no-issue', 'ft-docs-broken-link', 'ft-docstring-typo', 'ft-docs-example-fix']) {
+      assert.equal(triage(byId(id)).priority, 'review-now', id);
+    }
+    // Changes a test too, so no docs-only bonus; PR-024's typo exemption is what lifts it.
+    assert.equal(triage(byId('ft-error-message-typo')).priority, 'needs-info');
+    for (const id of ['docs-link-spam', 'reg-docs-for-missing-feature']) assert.notEqual(triage(byId(id)).priority, 'review-now', id);
+  });
+
   it('runs end to end offline', () => {
     assert.ok(parsed.ok);
     const predictions = predict(parsed.cases);
