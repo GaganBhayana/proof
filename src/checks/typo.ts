@@ -133,17 +133,23 @@ export function typoOnlyEdit(path: string, patch: string | undefined): TypoEditR
 const MAX_PROSE_LINE_LENGTH = 1_000;
 /** Fence markers, indented code (four spaces or a tab) and lines starting with HTML: code or markup, not prose. */
 const PROSE_CODE_LINE = /^ {0,3}(?:`{3,}|~{3,})|^(?: {4}|\t)|^\s*</;
-/** Inline code (an unclosed span runs to the end of the line), link destinations and HTML tags or autolinks. */
-const PROSE_CODE_SPAN = /`[^`]*`?|\]\([^)]*\)?|<[^>]*>?/g;
-/** A whitespace-separated token that is a URL or an e-mail address. */
-const PROSE_ADDRESS = /:\/\/|^\(?www\.|@/;
+/**
+ * Inline code (an unclosed span runs to the end of the line), link destinations, reference link
+ * definitions (`[guide]: ./guide.md`) and labels (`[the guide][guide]`), and HTML tags or autolinks.
+ */
+const PROSE_CODE_SPAN = /`[^`]*`?|\]\([^)]*\)?|^ {0,3}\[[^\]]*\]:.*|\]\[[^\]]*\]?|<[^>]*>?/g;
+/**
+ * A whitespace-separated token that is a URL, an e-mail address, a path (`docs/guide.md`), a file
+ * name (`config.yml`) or a command-line flag (`--cells`): what a reader types, not prose.
+ */
+const PROSE_ADDRESS = /:\/\/|^\(?www\.|@|[/\\]|[A-Za-z0-9]\.[A-Za-z]|^\(?-{1,2}[A-Za-z]/;
 
 /**
  * True when a patch to a prose document (Markdown, reStructuredText, plain text) only fixes typos:
  * every changed line replaces one old line, and only whole words change, each by at most
  * {@link MAX_WORD_EDITS} edits, at most {@link MAX_WORDS_PER_LINE} per line, with punctuation,
- * digits and spacing unchanged. Words in inline code, link destinations, HTML tags, URLs and e-mail
- * addresses count as code. Fails closed when a hunk shows a code fence, indented code or an HTML
+ * digits and spacing unchanged. Words in inline code, link destinations and reference links, HTML
+ * tags, URLs, e-mail addresses, paths, file names and command-line flags count as code. Fails closed when a hunk shows a code fence, indented code or an HTML
  * line, or when a line is very long. A hunk that starts inside a long fenced block without showing
  * its fence is read as prose; the line scan cannot tell.
  */
@@ -172,7 +178,7 @@ export function proseTypoEdit(patch: string | undefined): TypoEditResult {
   return { ok: true, lines };
 }
 
-/** Marks a prose line as comment text, except inline code, link destinations, tags, URLs and addresses. */
+/** Marks a prose line as comment text, except inline code, links, tags, URLs, addresses, paths and flags. */
 function proseMask(line: string): Uint8Array {
   const mask = new Uint8Array(line.length).fill(COMMENT);
   for (const match of line.matchAll(PROSE_CODE_SPAN)) mask.fill(CODE, match.index, match.index + match[0].length);

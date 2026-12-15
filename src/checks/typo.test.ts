@@ -167,6 +167,7 @@ describe('proseTypoEdit', () => {
     ['two words on two lines', hunk(20, '-Units are seperate tokens.', '-If an error occured, the result is NaN.', '+Units are separate tokens.', '+If an error occurred, the result is NaN.'), [20, 21]],
     ['a word in a list item next to a link', hunk(3, '-- See the [guide](./guide.md) for teh details.', '+- See the [guide](./guide.md) for the details.'), [3]],
     ['a swapped pair of letters', hunk(1, '-Retrun early.', '+Return early.'), [1]],
+    ['a word in the text of a reference link', hunk(5, '-Read [teh guide][guide], e.g. first.', '+Read [the guide][guide], e.g. first.'), [5]],
   ];
   for (const [name, patch, lines] of ok) {
     it(`accepts ${name}`, () => assert.deepEqual(proseTypoEdit(patch), { ok: true, lines }));
@@ -180,6 +181,11 @@ describe('proseTypoEdit', () => {
     ['inline code', hunk(4, '-Run `npm tset` first.', '+Run `npm test` first.'), 'not a small word fix'],
     ['a bare URL', hunk(4, '-See https://exmaple.com/docs today.', '+See https://example.com/docs today.'), 'not a small word fix'],
     ['an e-mail address', hunk(4, '-Write to help@exmaple.org for help.', '+Write to help@example.org for help.'), 'not a small word fix'],
+    ['a reference link definition', hunk(40, '-[guide]: ./guid.md', '+[guide]: ./guide.md'), 'not a small word fix'],
+    ['a reference link label', hunk(4, '-Read [the guide][gide].', '+Read [the guide][guide].'), 'not a small word fix'],
+    ['a path', hunk(4, '-See docs/guid.md for more.', '+See docs/guide.md for more.'), 'not a small word fix'],
+    ['a file name', hunk(4, '-Edit config.ym first.', '+Edit config.yml first.'), 'not a small word fix'],
+    ['a command-line flag', hunk(4, '-Pass the --cell option.', '+Pass the --cells option.'), 'not a small word fix'],
     ['an HTML tag inside a line', hunk(4, '-Use the <kdb>Ctrl</kdb> key.', '+Use the <kbd>Ctrl</kbd> key.'), 'not a small word fix'],
     ['a line of HTML', hunk(4, '-<p>Teh end.</p>', '+<p>The end.</p>'), 'code block or markup in the change'],
     ['a fenced code example', hunk(12, '```sh', '-gridctl render --cell 4x4 board.txt', '+gridctl render --cells 4x4 board.txt', '```'), 'code block or markup in the change'],
