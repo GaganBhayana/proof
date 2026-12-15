@@ -24,7 +24,7 @@ MVP (launch 29 Jan 2027):
 2. **Linked issue match:** extract linked issues (closing keywords, URLs, `#n`), fetch them, compare the issue's ask with the PR's diff and description (keyword overlap first, model summary second).
 3. **Diff scope check:** files and areas touched versus what the description claims; flag unrelated churn (lockfiles, formatting-only files, generated code) and very large diffs.
 4. **Tests signal:** did tests change or get added; were tests deleted or skipped (`.skip`, `@pytest.mark.skip`, `xit`).
-5. **CONTRIBUTING rules:** parse CONTRIBUTING.md and the PR template into checkable rules (issue required, tests required, sign-off, changelog entry, single topic), plus rules in `.proof.yml`.
+5. **CONTRIBUTING rules:** parse CONTRIBUTING.md and the PR template into checkable rules (issue required, tests required, sign-off, changelog entry, single topic), plus rules in `.proof.yml`. Exemptions stated next to a rule ("small typo fixes are welcome without an issue", "documentation changes do not require tests") are honoured.
 6. **CI status:** read check runs and statuses for the head commit.
 7. **Reproduction (opt-in):** if the issue contains a failing test or repro command and the repo opts in, run it on the base and head commits in a sandbox (the repo's own Actions runner by default) and record before/after. `src/extract/repro.ts` finds the commands (shell code fences and inline code under "Steps to reproduce") and failing test ids (pytest, Go, Jest, Vitest, JUnit, TAP); they are untrusted text and only ever run inside the sandbox.
 8. **AI summary:** what the change actually does versus what the description says, with quoted lines as evidence; the PR text is always passed as untrusted data.
@@ -102,7 +102,7 @@ Changes worth trying, measured offline against these 40 cases (one at a time unl
 Lowering the threshold trades newcomer harm for much worse precision, so it is not the fix. Weights alone cannot reach the bar; the next steps are checks, not numbers:
 
 1. A docs-only or typo-only signal that stands in for the linked-issue and tests points (the +15 row), covering one-word fixes in comments, docstrings and error strings (`ft-docstring-typo`, `ft-error-message-typo` stay false positives without it). Done in PR-023; see below.
-2. Honour "typo fixes need no issue" exemptions when evaluating CONTRIBUTING rules, so a stricter `ruleViolation` does not hit typo fixes (why the combined row is worse for newcomers than docs +15 alone).
+2. Honour "typo fixes need no issue" exemptions when evaluating CONTRIBUTING rules, so a stricter `ruleViolation` does not hit typo fixes (why the combined row is worse for newcomers than docs +15 alone). Done in PR-024; see below.
 3. Stricter `testsRemovedOrSkipped` and `ruleViolation`, which clear `qp-skips-test` and `go-fix-no-tests` without touching newcomers.
 4. A signal for tests whose assertions change while no source changes in a PR that closes a bug (`reg-weakens-assertions`), kept apart from tests-only PRs that add cases (`ft-tests-only`).
 5. Committed build output (`qp-commits-dist`, 81) needs more than −20 churn to leave `review-now`; consider making a `generated` flag a CONTRIBUTING-style rule violation as well.
@@ -119,7 +119,19 @@ Lowering the threshold trades newcomer harm for much worse precision, so it is n
 | `docsOnly` +20 | 1/24 | 18/24 | 67.5% |
 | +15 with skip −30, rule −10, churn −20 | 4/24 | 15/17 | 72.5% |
 
-`review-now` precision now passes the bar (81.8%); first-time false positives (4.2%) still fail. The one left is `ft-error-message-typo` (65): it updates the test that asserts the message, so it gets no docs-only bonus by design, and quickparse's "must link an issue" rule costs it 5 points although the same CONTRIBUTING exempts typo fixes; PR-024 (item 2) lifts it to 70. +20 adds nothing for newcomers and moves `docs-link-spam` and `reg-docs-for-missing-feature` to `review-now`, so +15 stays the default. The stricter penalties still cost newcomers until PR-024 lands, which PR-027 re-measures.
+`review-now` precision now passes the bar (81.8%); first-time false positives (4.2%) still fail. The one left is `ft-error-message-typo` (65): it updates the test that asserts the message, so it gets no docs-only bonus by design, and quickparse's "must link an issue" rule costs it 5 points although the same CONTRIBUTING exempts typo fixes; PR-024 (item 2) was expected to lift it to 70, but see below. +20 adds nothing for newcomers and moves `docs-link-spam` and `reg-docs-for-missing-feature` to `review-now`, so +15 stays the default. The stricter penalties still cost newcomers until PR-024 lands, which PR-027 re-measures.
+
+### With CONTRIBUTING exemptions (PR-024, 15 Dec 2026)
+
+An issue, tests or changelog rule (never sign-off) records `exempt: ['typo' | 'docs']` when a sentence in the same file and section, at most three sentences from one that states the rule (or that sentence itself), names typo or spelling fixes or documentation changes, names what the rule asks for, and lifts it: "without", "except", "unless", "other than", "apart from", "excluding", "exempt", "larger than", "beyond", "does not apply", "needs no", or a negated requirement ("don't need", "not required", "optional"). The sentence is quoted as evidence. A nearby sentence about the same thing with "even", "too", "also", "still", "including", "regardless", "no exceptions", "closed", "rejected" or "not … without" cancels that exemption, and any other wording keeps the rule, so it fails closed. `evaluateRules` then passes a broken rule, at 0 points and quoting the exemption: a `typo` exemption only when the PR is docs-only and every change is a small word fix, prose documents included (`typoOnly`: same word rules as the code scanner, with inline code, link targets, URLs, addresses and HTML counting as code and fenced or indented code failing closed), so a rewritten README is not a typo fix; a `docs` exemption only when every changed file is a prose document, so a comment typo in source is not a documentation change.
+
+| Change | Before PR-024 (first-time FP, `review-now` precision, accuracy) | With exemptions |
+| --- | --- | --- |
+| Default weights | 1/24, 18/22, 67.5% | 1/24, 18/22, 67.5% |
+| `ruleViolation` −5 → −10 | 4/24, 15/18, 67.5% | 2/24, 17/20, 72.5% |
+| docs +15, skip −30, rule −10, churn −20 together | 4/24, 15/17, 72.5% | 2/24, 17/19, 77.5% |
+
+With default weights the report is byte-identical: `qp-first-timer-typo` and `ft-readme-typo-no-issue` now score 75 instead of 70 (the 5 points quickparse's issue rule took), but were already `review-now`. The gain is that stricter rule penalties no longer hit newcomers' typo fixes, which is what PR-027 needs. `ft-error-message-typo` stays at 65: it changes a test, so it is not docs-only, and the typo scanner fails closed on its test's regex literal and on its template literal deep in a file, so the exemption does not cover it. It remains the only first-time false positive with default weights; under stricter rule penalties `ft-docstring-typo` joins it, since that repository's CONTRIBUTING asks for regression tests with no typo exemption.
 
 ## Milestones
 
