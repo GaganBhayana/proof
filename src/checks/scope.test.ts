@@ -258,7 +258,7 @@ describe('docsOnly', () => {
   const signal = (files: PrFile[]) => analyzeScope(files).docsOnly;
 
   it('is true for a README typo fix and a docs link fix, with no evidence to list', () => {
-    assert.deepEqual(signal([readmeFix]), { docsOnly: true, basis: 'docs', message: 'Only changes documentation (1 file)', evidence: [] });
+    assert.deepEqual(signal([readmeFix]), { docsOnly: true, basis: 'docs', typoOnly: true, message: 'Only changes documentation (1 file)', evidence: [] });
     assert.deepEqual(signal([readmeFix, linkFix]).message, 'Only changes documentation (2 files)');
   });
 
@@ -266,9 +266,23 @@ describe('docsOnly', () => {
     assert.deepEqual(signal([readmeFix, commentTypo]), {
       docsOnly: true,
       basis: 'typo',
+      typoOnly: true,
       message: 'Only changes documentation and fixes typos in comments or strings',
       evidence: [{ note: 'typo fixed in a comment or string', file: 'src/parse.ts', line: 3 }],
     });
+  });
+
+  it('says typo-only only when every prose document change is a small word fix too', () => {
+    // A link target changed, not a word: docs-only, not typo-only.
+    assert.deepEqual([signal([linkFix]).docsOnly, signal([linkFix]).typoOnly], [true, false]);
+    assert.equal(signal([readmeFix, linkFix]).typoOnly, false);
+    const rewrite = makeFile('README.md', { additions: 2, deletions: 1, patch: '@@ -1,1 +1,2 @@\n-quickparse parses durations.\n+quickparse parses durations, dates\n+and much more.' });
+    assert.deepEqual([signal([rewrite]).docsOnly, signal([rewrite]).typoOnly], [true, false]);
+    assert.equal(signal([{ ...readmeFix, status: 'added' }]).typoOnly, false);
+    assert.equal(signal([makeFile('README.md', { additions: 1, deletions: 1 })]).typoOnly, false);
+    assert.equal(signal([readmeFix, commentTypo]).typoOnly, true);
+    // Not docs-only, so never typo-only, whatever the files hold.
+    assert.equal(signal([readmeFix, makeFile('src/a.test.ts', { patch: typoPatch })]).typoOnly, undefined);
   });
 
   it('is false for a docs change plus a lockfile, with or without its manifest', () => {
