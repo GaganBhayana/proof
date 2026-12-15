@@ -278,6 +278,13 @@ const keptCases: ReadonlyArray<[string, string, string[]]> = [
   ['"don\'t open … without"', 'Every pull request must link an issue. Don\'t open PRs for typos without an issue.', ['issue-required']],
   ['"will be closed"', 'Every pull request must link an issue. Typo fixes without an issue will be closed.', ['issue-required']],
   ['an exemption cancelled by a nearby "even"', 'Every pull request must link an issue. Typo fixes are welcome without an issue. Even typo fixes in the API docs need an issue, though.', ['issue-required']],
+  ['"without an issue will not be merged"', 'Every pull request must link an issue. Typo fixes without an issue will not be merged.', ['issue-required']],
+  ['"without … won\'t be accepted"', "Every pull request must link an issue. Typo fixes without a linked issue won't be accepted.", ['issue-required']],
+  ['"without an issue are not welcome"', 'Every pull request must link an issue. Typo fixes without an issue are not welcome.', ['issue-required']],
+  ['"will be ignored"', 'Every pull request must link an issue. Typo fixes without an issue will be ignored.', ['issue-required']],
+  ['"without exception"', 'Every pull request must link an issue. Typo fixes need an issue, without exception.', ['issue-required']],
+  ['"unless" excepting something else', 'Every pull request must link an issue. Typo fixes need an issue unless a maintainer says otherwise.', ['issue-required']],
+  ['"except" excepting something else', 'Every pull request must link an issue. Typo fixes need an issue except in the API reference.', ['issue-required']],
   ['unknown wording', 'Every pull request must link an issue. We love typo fixes!', ['issue-required']],
   ['an exemption for something else', 'Every pull request must link an issue. Typo fixes are welcome without tests.', ['issue-required']],
   ['a typo exemption naming no subject', 'Every pull request must include tests. Typo fixes are welcome without an issue.', ['tests-required']],
@@ -311,6 +318,8 @@ test('exemption matching stays fast on long hostile sentences', () => {
     `Every pull request must link an issue. Typo ${"don't open ".repeat(150)}issue.`,
     `Every pull request must link an issue. Typo issue ${'larger '.repeat(250)}`,
     `Every pull request must link an issue. ${'typo issue not '.repeat(200)}`,
+    `Every pull request must link an issue. Typo issue ${'without '.repeat(250)}`,
+    `Every pull request must link an issue. Typo issue ${'unless except '.repeat(150)}`,
   ];
   for (const text of hostile) {
     const started = performance.now();

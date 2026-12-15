@@ -136,30 +136,42 @@ const RULE_SUBJECT: Readonly<Partial<Record<RuleKind, (sentence: string) => bool
   'tests-required': (s) => /\b(?:tests?|test cases?|specs?|coverage)\b/i.test(s),
   'changelog-entry': (s) => CHANGELOG.test(s) || CHANGES_FILE.test(s),
 };
-/** Wording that lifts a requirement: "welcome without an issue", "anything larger than a typo", "except typo fixes". */
+/** Wording that lifts a requirement wherever it sits: "welcome without an issue", "exempt", "does not apply to typo fixes". */
 const EXEMPTION_FORM = new RegExp(
   [
     String.raw`\bwithout\b`,
-    String.raw`\bexcept\b`,
-    String.raw`\bunless\b`,
-    String.raw`\bother than\b`,
-    String.raw`\bapart from\b`,
-    String.raw`\bexcluding\b`,
     String.raw`\bexempt\b`,
-    String.raw`\b(?:larger|bigger|more)\b[^.]{0,20}?\bthan\b`,
-    String.raw`\bbeyond\b`,
     String.raw`\b(?:do|does)(?: not|n['’]?t) apply\b`,
     String.raw`\b(?:need|needs|require|requires)\s+no\b`,
   ].join('|'),
   'i',
 );
 /**
+ * Wording that sets an exception, which must name the typo or docs PRs after it: "except typo fixes",
+ * "unless they only fix typos", "anything larger than a typo". "Typo fixes need an issue unless a
+ * maintainer says otherwise" names no exception for typo fixes, so it lifts nothing.
+ */
+const EXCEPTION_CLAUSE = new RegExp(
+  [
+    String.raw`\bexcept\b`,
+    String.raw`\bunless\b`,
+    String.raw`\bother than\b`,
+    String.raw`\bapart from\b`,
+    String.raw`\bexcluding\b`,
+    String.raw`\b(?:larger|bigger|more)\b[^.]{0,20}?\bthan\b`,
+    String.raw`\bbeyond\b`,
+  ].join('|'),
+  'gi',
+);
+/**
  * Wording that keeps the rule for typo or docs PRs: "even typo fixes", "typo fixes included",
- * "not … without an issue", "typo fixes without an issue will be closed".
+ * "not … without an issue", "typo fixes without an issue will be closed" or "… will not be merged",
+ * "without exception".
  */
 const NOT_EXEMPT = new RegExp(
   [
-    String.raw`\b(?:even|too|also|as well|still|regardless|includ(?:e|es|ed|ing)|no exceptions?|not exempt|closed|rejected|declined|refused)\b`,
+    String.raw`\b(?:even|too|also|as well|still|regardless|includ(?:e|es|ed|ing)|no exceptions?|without (?:any )?exceptions?|not exempt|closed|rejected|declined|refused|ignored)\b`,
+    String.raw`\bwithout\b[^.,;:]{0,60}?(?:\b(?:not|never|cannot)\b|n['’]t\b)`,
     String.raw`\b(?:not|never|no longer)\s+(?:[\w'’]+\s+){0,4}without\b`,
     String.raw`n['’]t\s+(?:[\w'’]+\s+){0,4}without\b`,
   ].join('|'),
@@ -210,8 +222,10 @@ export function extractContributingRules(sources: RuleSources): ContributingRule
  * sentences from one that states the rule (or that sentence itself), which names typo fixes or
  * documentation changes, names what the rule asks for and lifts it ("small typo fixes are welcome
  * without an issue", "open an issue for anything larger than a typo", "documentation changes do not
- * require tests"). A nearby sentence that keeps the rule for them ("even typo fixes need an issue",
- * "typo fixes included") cancels that kind. Other wording keeps the rule.
+ * require tests"); an exception word ("except", "unless", "larger than") must come before the typo or
+ * docs wording it excepts. A nearby sentence that keeps the rule for them ("even typo fixes need an
+ * issue", "typo fixes without an issue will not be merged") cancels that kind. Other wording keeps
+ * the rule.
  */
 function exemptions(
   kind: RuleKind,
@@ -228,12 +242,20 @@ function exemptions(
   for (const what of ['typo', 'docs'] as const) {
     const about = near.filter((s) => EXEMPTION_SUBJECT[what].test(s.text) && subject(s.text));
     if (about.some((s) => NOT_EXEMPT.test(s.text))) continue;
-    const found = about.find((s) => EXEMPTION_FORM.test(s.text) || NEGATION.test(s.text));
+    const found = about.find((s) => EXEMPTION_FORM.test(s.text) || NEGATION.test(s.text) || namesException(s.text, EXEMPTION_SUBJECT[what]));
     if (found === undefined) continue;
     exempt.push(what);
     exemptEvidence.push(toEvidence(found, `exempts ${what === 'typo' ? 'typo fixes' : 'documentation changes'} from the ${kind} rule`));
   }
   return exempt.length > 0 ? { exempt, exemptEvidence } : {};
+}
+
+/** True when an exception clause ("except", "unless", "larger than") names the subject after it. */
+function namesException(text: string, subject: RegExp): boolean {
+  for (const match of text.matchAll(EXCEPTION_CLAUSE)) {
+    if (subject.test(text.slice(match.index + match[0].length))) return true;
+  }
+  return false;
 }
 
 /** True when one clause of the sentence states the rule and is not negated. */
