@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { CheckResult, PrSnapshot } from '../types.ts';
@@ -358,4 +358,72 @@ test('end to end: rules extracted from CONTRIBUTING.md and the template', () => 
   assert.equal(byId.get('rules.dco-signoff'), false);
   assert.equal(byId.get('rules.changelog-entry'), false);
   assert.equal(byId.get(TEMPLATE_SECTIONS_ID), true);
+});
+
+describe('exemptions', () => {
+  const exemptRule = (kind: RuleKind, ...exempt: ('docs' | 'typo')[]): TextRule => ({
+    ...textRule(kind),
+    exempt,
+    exemptEvidence: exempt.map((what) => ({ note: `exempts ${what}`, file: 'CONTRIBUTING.md', line: 5, quote: `No ${kind} for ${what}.` })),
+  });
+  const readmeTypo = makeFile('README.md', { additions: 1, deletions: 1, patch: '@@ -10,2 +10,2 @@\n \n-You will recieve a number.\n+You will receive a number.' });
+  const readmeRewrite = makeFile('README.md', { additions: 2, deletions: 1, patch: '@@ -1,1 +1,2 @@\n-quickparse parses durations.\n+quickparse parses durations, dates\n+and much more.' });
+  const commentTypo = makeFile('src/parse.ts', {
+    additions: 1,
+    deletions: 1,
+    patch: '@@ -1,2 +1,2 @@\n-// Retrun the parsed value.\n+// Return the parsed value.\n export function parse() {}',
+  });
+  const code = makeFile('src/parse.ts', { additions: 3, deletions: 1, patch: '@@ -1,1 +1,3 @@\n-export const a = 1;\n+export const a = 2;\n+export const b = 3;\n+export const c = 4;' });
+  const only = (rule: TextRule, files: PrSnapshot['files']): CheckResult => evaluateRules([rule], makePr({ files, linkedIssues: [] }))[0] as CheckResult;
+
+  it('passes the issue rule for a typo fix the project exempts, quoting the exemption', () => {
+    const r = only(exemptRule('issue-required', 'typo'), [readmeTypo]);
+    assertPass(r);
+    assert.equal(r.message, 'The project exempts typo fixes from this rule, and the PR only fixes typos.');
+    assert.deepEqual(r.evidence.map((e) => e.quote ?? e.note), ['Rule.', 'No issue-required for typo.', 'Only changes documentation (1 file)']);
+  });
+
+  it('passes for typo fixes in source comments too', () => {
+    assertPass(only(exemptRule('issue-required', 'typo'), [readmeTypo, commentTypo]));
+  });
+
+  it('keeps the rule for a docs rewrite, which is docs-only but not a typo fix', () => {
+    assertFail(only(exemptRule('issue-required', 'typo'), [readmeRewrite]));
+  });
+
+  it('keeps the rule for a code change', () => {
+    assertFail(only(exemptRule('issue-required', 'typo', 'docs'), [code]));
+    assertFail(only(exemptRule('issue-required', 'typo', 'docs'), [readmeTypo, code]));
+  });
+
+  it('applies a docs exemption only when every file is a prose document', () => {
+    assertPass(only(exemptRule('issue-required', 'docs'), [readmeRewrite]));
+    // A comment typo in source is a typo fix, not a documentation change.
+    assertFail(only(exemptRule('tests-required', 'docs'), [commentTypo]));
+    assertPass(only(exemptRule('tests-required', 'typo'), [commentTypo]));
+  });
+
+  it('keeps the rule when the project states no exemption', () => {
+    assertFail(only(textRule('issue-required'), [readmeTypo]));
+  });
+
+  it('reports a kept rule as kept, not as exempt', () => {
+    const pr = makePr({ files: [readmeTypo], linkedIssues: [{ owner: 'o', repo: 'r', number: 1, strength: 'closing' }] });
+    const r = evaluateRules([exemptRule('issue-required', 'typo')], pr)[0] as CheckResult;
+    assert.equal(r.message, 'The PR links the issue it fixes.');
+  });
+
+  it('uses the docs-only signal it is given instead of recomputing it', () => {
+    const rule = exemptRule('issue-required', 'typo');
+    const pr = makePr({ files: [code], linkedIssues: [] });
+    assertPass(evaluateRules([rule], pr, { docsOnly: true, basis: 'docs', typoOnly: true, message: 'given', evidence: [] })[0] as CheckResult);
+    assertFail(evaluateRules([rule], makePr({ files: [readmeTypo], linkedIssues: [] }), { docsOnly: false, message: 'given', evidence: [] })[0] as CheckResult);
+  });
+
+  it('end to end: the quickparse typo exemption covers a README typo fix with no issue', () => {
+    const contributing = 'Every pull request must be linked to an open issue. If there is no issue yet,\nopen one first.\n\nSmall typo fixes are welcome without an issue.\n';
+    const rules = extractContributingRules({ contributing: { path: 'CONTRIBUTING.md', text: contributing } });
+    assertPass(evaluateRules(rules, makePr({ files: [readmeTypo], linkedIssues: [] }))[0] as CheckResult);
+    assertFail(evaluateRules(rules, makePr({ files: [readmeRewrite], linkedIssues: [] }))[0] as CheckResult);
+  });
 });

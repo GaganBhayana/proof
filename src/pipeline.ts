@@ -89,7 +89,7 @@ export function triagePr(inputs: TriageInputs, policy: Policy = DEFAULT_POLICY):
     churn: scope.churn,
     docsOnly: scope.docsOnly,
     ci: ciState(pr.checks),
-    rules: evaluateRules(extractContributingRules(inputs.ruleSources), pr),
+    rules: evaluateRules(extractContributingRules(inputs.ruleSources), pr, scope.docsOnly),
     provenance: analyzeProvenance(pr.commitMessages),
   };
   const checks = signalChecks(signals, policy);
