@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { looksLikeProse, syntaxFor, typoOnlyEdit } from './typo.ts';
+import { looksLikeProse, proseTypoEdit, syntaxFor, typoOnlyEdit } from './typo.ts';
 
 /** Builds a one-hunk patch: lines starting with `-` or `+` are changes, the rest context. */
 const hunk = (start: number, ...lines: string[]): string =>
@@ -158,5 +158,52 @@ describe('syntaxFor', () => {
   it('knows common languages by extension, ignoring case, and nothing else', () => {
     for (const path of ['a.ts', 'b.TSX', 'c.py', 'd.go', 'e.java', 'f.kt', 'g.cs', 'h.cpp', 'i.h', 'j.mjs']) assert.ok(syntaxFor(path), path);
     for (const path of ['a.rb', 'b.sh', 'c.json', 'd.yml', 'e.rs', 'Makefile', '.ts']) assert.equal(syntaxFor(path), undefined, path);
+  });
+});
+
+describe('proseTypoEdit', () => {
+  const ok: ReadonlyArray<[string, string, readonly number[]]> = [
+    ['a one-word README fix', hunk(10, '', '-You will recieve a number in milliseconds.', '+You will receive a number in milliseconds.'), [11]],
+    ['two words on two lines', hunk(20, '-Units are seperate tokens.', '-If an error occured, the result is NaN.', '+Units are separate tokens.', '+If an error occurred, the result is NaN.'), [20, 21]],
+    ['a word in a list item next to a link', hunk(3, '-- See the [guide](./guide.md) for teh details.', '+- See the [guide](./guide.md) for the details.'), [3]],
+    ['a swapped pair of letters', hunk(1, '-Retrun early.', '+Return early.'), [1]],
+    ['a word in the text of a reference link', hunk(5, '-Read [teh guide][guide], e.g. first.', '+Read [the guide][guide], e.g. first.'), [5]],
+  ];
+  for (const [name, patch, lines] of ok) {
+    it(`accepts ${name}`, () => assert.deepEqual(proseTypoEdit(patch), { ok: true, lines }));
+  }
+
+  const rejected: ReadonlyArray<[string, string | undefined, string]> = [
+    ['no patch', undefined, 'no patch'],
+    ['a patch with no changed lines', hunk(1, 'Same line.'), 'no changed lines'],
+    ['an added line', hunk(1, '-One line.', '+One line.', '+And another.'), 'lines added or removed'],
+    ['a link target', hunk(30, '-Read the [style guide](./styleguide.md).', '+Read the [style guide](./style.md).'), 'not a small word fix'],
+    ['inline code', hunk(4, '-Run `npm tset` first.', '+Run `npm test` first.'), 'not a small word fix'],
+    ['a bare URL', hunk(4, '-See https://exmaple.com/docs today.', '+See https://example.com/docs today.'), 'not a small word fix'],
+    ['an e-mail address', hunk(4, '-Write to help@exmaple.org for help.', '+Write to help@example.org for help.'), 'not a small word fix'],
+    ['a reference link definition', hunk(40, '-[guide]: ./guid.md', '+[guide]: ./guide.md'), 'not a small word fix'],
+    ['a reference link label', hunk(4, '-Read [the guide][gide].', '+Read [the guide][guide].'), 'not a small word fix'],
+    ['a path', hunk(4, '-See docs/guid.md for more.', '+See docs/guide.md for more.'), 'not a small word fix'],
+    ['a file name', hunk(4, '-Edit config.ym first.', '+Edit config.yml first.'), 'not a small word fix'],
+    ['a command-line flag', hunk(4, '-Pass the --cell option.', '+Pass the --cells option.'), 'not a small word fix'],
+    ['an HTML tag inside a line', hunk(4, '-Use the <kdb>Ctrl</kdb> key.', '+Use the <kbd>Ctrl</kbd> key.'), 'not a small word fix'],
+    ['a line of HTML', hunk(4, '-<p>Teh end.</p>', '+<p>The end.</p>'), 'code block or markup in the change'],
+    ['a fenced code example', hunk(12, '```sh', '-gridctl render --cell 4x4 board.txt', '+gridctl render --cells 4x4 board.txt', '```'), 'code block or markup in the change'],
+    ['indented code', hunk(12, '-    gridctl render --cell 4x4', '+    gridctl render --cells 4x4'), 'code block or markup in the change'],
+    ['a changed number', hunk(1, '-Wait 5 seconds.', '+Wait 50 seconds.'), 'not a small word fix'],
+    ['changed punctuation', hunk(1, '-It works, mostly.', '+It works; mostly.'), 'not a small word fix'],
+    ['a different word', hunk(1, '-The default is fast.', '+The default is slow.'), 'not a small word fix'],
+    ['four changed words on one line', hunk(1, '-teh cat adn teh dgo', '+the cat and the dog'), 'not a small word fix'],
+    ['a very long line', hunk(1, `-${'word '.repeat(300)}teh`, `+${'word '.repeat(300)}the`), 'line too long to read'],
+  ];
+  for (const [name, patch, reason] of rejected) {
+    it(`rejects ${name}`, () => assert.deepEqual(proseTypoEdit(patch), { ok: false, reason }));
+  }
+
+  it('stays fast on a long line of backticks, brackets and addresses', () => {
+    const line = '`a ](b <c @d '.repeat(76);
+    const started = performance.now();
+    proseTypoEdit(hunk(1, `-${line}teh`, `+${line}the`));
+    assert.ok(performance.now() - started < 50);
   });
 });

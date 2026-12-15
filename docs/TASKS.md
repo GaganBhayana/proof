@@ -205,7 +205,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: table-driven tests for a README fix, a docs link fix, a docstring typo, an error-message typo, a code change hidden in a comment-only-looking hunk (no bonus), a docs change plus a lockfile (no bonus) and an unknown extension; `npm run eval` reruns with the new weight and the PLAN gap table is updated with the result.
 
 ### PR-024 Honour "typo fixes need no issue" exemptions in CONTRIBUTING rules
-- Status: todo
+- Status: done (PR #27)
 - Size: S
 - Depends on: PR-005, PR-006, PR-023
 - Goal: `extractContributingRules` records exemptions stated next to a rule ("typo fixes don't need an issue", "documentation changes do not require tests"), as `exempt: ['docs' | 'typo']` with the quoted sentence as evidence, and `evaluateRules` skips an exempt rule for a PR the PR-023 signal marks docs-only or typo-only. Unknown exemption wording keeps the rule as it is. Item 2 of PLAN's launch-bar gap.

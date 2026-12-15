@@ -1,7 +1,7 @@
 import type { CheckResult, Evidence, PrSnapshot } from '../types.ts';
-import { classifyPath } from '../checks/scope.ts';
+import { analyzeScope, classifyPath, type DocsOnlySignal } from '../checks/scope.ts';
 import { analyzeTests } from '../checks/tests.ts';
-import type { ContributingRule, RuleKind, TemplateSectionRule, TextRule } from './contributing.ts';
+import type { ContributingRule, ExemptionKind, RuleKind, TemplateSectionRule, TextRule } from './contributing.ts';
 
 /** Points a broken rule removes from the score. The scorer caps the total for all rules. */
 export const RULE_VIOLATION_POINTS = -5;
@@ -26,8 +26,15 @@ export const TEMPLATE_SECTIONS_ID = 'rules.template-sections';
  * changelog rules pass when the PR changes no source files (a docs-only fix should not need
  * either); changelog files and fragments never count as source. Evidence lists where the
  * rule is stated, then what was observed.
+ *
+ * A broken rule the project exempts the PR from passes instead, with the exemption sentence as
+ * evidence: a `docs` exemption when `docsOnly` says every changed file is a prose document
+ * (basis `docs`), a `typo` exemption when it says every change is a small word fix (`typoOnly`).
+ * `docsOnly` is the scope check's signal; it is computed from `pr.files` when not given.
  */
-export function evaluateRules(rules: readonly ContributingRule[], pr: PrSnapshot): CheckResult[] {
+export function evaluateRules(rules: readonly ContributingRule[], pr: PrSnapshot, docsOnly?: DocsOnlySignal): CheckResult[] {
+  let signal = docsOnly;
+  const scope = (): DocsOnlySignal => (signal ??= analyzeScope(pr.files).docsOnly);
   const results: CheckResult[] = [];
   const seen = new Set<RuleKind>();
   const sections: TemplateSectionRule[] = [];
@@ -39,10 +46,38 @@ export function evaluateRules(rules: readonly ContributingRule[], pr: PrSnapshot
     if (seen.has(rule.kind)) continue;
     seen.add(rule.kind);
     const result = evaluateTextRule(rule, pr);
-    if (result) results.push(result);
+    if (result) results.push(result.passed || rule.exempt === undefined ? result : exempted(rule, result, scope));
   }
   if (sections.length > 0) results.push(checkTemplateSections(sections, pr.body));
   return results;
+}
+
+/** Which of the rule's exemptions covers the PR, if any. */
+function exemptionFor(rule: TextRule, signal: DocsOnlySignal): ExemptionKind | undefined {
+  if (!signal.docsOnly) return undefined;
+  const exempt = rule.exempt ?? [];
+  if (exempt.includes('docs') && signal.basis === 'docs') return 'docs';
+  if (exempt.includes('typo') && signal.typoOnly === true) return 'typo';
+  return undefined;
+}
+
+/** The broken rule's result, or a pass when the project exempts PRs like this one. */
+function exempted(rule: TextRule, broken: CheckResult, scope: () => DocsOnlySignal): CheckResult {
+  const signal = scope();
+  const kind = exemptionFor(rule, signal);
+  if (kind === undefined) return broken;
+  const index = rule.exempt?.indexOf(kind) ?? -1;
+  const stated = rule.exemptEvidence?.[index];
+  return {
+    id: broken.id,
+    passed: true,
+    points: 0,
+    message:
+      kind === 'typo'
+        ? 'The project exempts typo fixes from this rule, and the PR only fixes typos.'
+        : 'The project exempts documentation changes from this rule, and the PR only changes documentation.',
+    evidence: [...rule.evidence, ...(stated ? [stated] : []), { note: signal.message }],
+  };
 }
 
 function evaluateTextRule(rule: TextRule, pr: PrSnapshot): CheckResult | undefined {

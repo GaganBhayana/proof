@@ -211,3 +211,119 @@ test('template headings inside HTML comments or fenced code are not sections', (
   const summarySection = sections[0];
   assert.equal(summarySection?.kind === 'template-section' ? summarySection.placeholder : undefined, '<!--\n## Hidden\n-->\n```\n## Code\n```');
 });
+
+/** `kind:exempt` for each text rule, e.g. `issue-required:typo`, or the kind alone when nothing is exempt. */
+const exemptSummary = (rules: readonly ContributingRule[]): string[] =>
+  rules.flatMap((rule) => (rule.kind === 'template-section' ? [] : [rule.exempt ? `${rule.kind}:${rule.exempt.join('+')}` : rule.kind]));
+
+const QUICKPARSE = [
+  '# Contributing to quickparse',
+  '',
+  '## Before you start',
+  '',
+  'Every pull request must be linked to an open issue. If there is no issue yet,',
+  'open one first so we can agree on the approach.',
+  '',
+  'Small typo fixes are welcome without an issue.',
+  '',
+  '## Making changes',
+  '',
+  '1. Fork the repository and create a branch from `main`.',
+  '2. Make your change. New features and bug fixes must include tests.',
+].join('\n');
+
+test('exemption: the eval set quickparse wording exempts typo fixes from the issue rule only', () => {
+  const rules = fromContributing(QUICKPARSE);
+  assert.deepEqual(exemptSummary(rules), ['issue-required:typo', 'tests-required']);
+  const issue = rules[0];
+  assert.ok(issue && issue.kind === 'issue-required');
+  assert.deepEqual(issue.exemptEvidence, [
+    {
+      note: 'CONTRIBUTING.md line 8 exempts typo fixes from the issue-required rule',
+      file: 'CONTRIBUTING.md',
+      line: 8,
+      quote: 'Small typo fixes are welcome without an issue.',
+    },
+  ]);
+});
+
+test('exemption: the eval set gridctl wording states the rule and the exemption in one sentence', () => {
+  const text = '# Contributing to gridctl\n\nPlease open an issue before sending a pull request for anything larger than a typo.\n\nEvery change to Go code must come with tests (`go test ./...`).\n';
+  const rules = fromContributing(text);
+  assert.deepEqual(exemptSummary(rules), ['issue-required:typo', 'tests-required']);
+  const issue = rules[0];
+  assert.ok(issue && issue.kind === 'issue-required');
+  assert.deepEqual(issue.exemptEvidence?.map((e) => e.line), [3]);
+});
+
+const exemptionCases: ReadonlyArray<[string, string, string[]]> = [
+  ['"don\'t need"', 'Every pull request must link an issue. Typo fixes don\'t need an issue.', ['issue-required:typo']],
+  ['"except"', 'Except for typo fixes, every pull request must be linked to an issue.', ['issue-required:typo']],
+  ['"unless"', 'Pull requests must reference an issue unless they only fix typos.', ['issue-required:typo']],
+  ['"exempt"', 'Every pull request must link an issue. Spelling fixes are exempt from the issue requirement.', ['issue-required:typo']],
+  ['"does not apply"', 'Every pull request must link an issue. This issue rule does not apply to typo fixes.', ['issue-required:typo']],
+  ['docs and tests', 'All changes must include tests. Documentation changes do not require tests.', ['tests-required:docs']],
+  ['docs-only and changelog', 'Please add an entry to `CHANGELOG.md` for every change. Docs-only PRs need no changelog entry.', ['changelog-entry:docs']],
+  ['both kinds at once', 'Every pull request must link an issue. Typo fixes and documentation changes do not need an issue.', ['issue-required:typo+docs']],
+];
+for (const [name, text, expected] of exemptionCases) {
+  test(`exemption: ${name}`, () => assert.deepEqual(exemptSummary(fromContributing(text)), expected));
+}
+
+const keptCases: ReadonlyArray<[string, string, string[]]> = [
+  ['"even typo fixes"', 'Every pull request must link an issue. Even typo fixes need an issue.', ['issue-required']],
+  ['"applies to typo fixes too"', 'Every pull request must link an issue. This applies to typo fixes too.', ['issue-required']],
+  ['"including typo fixes" in the rule', 'Every pull request, including typo fixes, must be linked to an issue.', ['issue-required']],
+  ['"do not accept … without"', 'Every pull request must link an issue. We do not accept typo fixes without an issue.', ['issue-required']],
+  ['"don\'t open … without"', 'Every pull request must link an issue. Don\'t open PRs for typos without an issue.', ['issue-required']],
+  ['"will be closed"', 'Every pull request must link an issue. Typo fixes without an issue will be closed.', ['issue-required']],
+  ['an exemption cancelled by a nearby "even"', 'Every pull request must link an issue. Typo fixes are welcome without an issue. Even typo fixes in the API docs need an issue, though.', ['issue-required']],
+  ['"without an issue will not be merged"', 'Every pull request must link an issue. Typo fixes without an issue will not be merged.', ['issue-required']],
+  ['"without … won\'t be accepted"', "Every pull request must link an issue. Typo fixes without a linked issue won't be accepted.", ['issue-required']],
+  ['"without an issue are not welcome"', 'Every pull request must link an issue. Typo fixes without an issue are not welcome.', ['issue-required']],
+  ['"will be ignored"', 'Every pull request must link an issue. Typo fixes without an issue will be ignored.', ['issue-required']],
+  ['"without exception"', 'Every pull request must link an issue. Typo fixes need an issue, without exception.', ['issue-required']],
+  ['"unless" excepting something else', 'Every pull request must link an issue. Typo fixes need an issue unless a maintainer says otherwise.', ['issue-required']],
+  ['"except" excepting something else', 'Every pull request must link an issue. Typo fixes need an issue except in the API reference.', ['issue-required']],
+  ['unknown wording', 'Every pull request must link an issue. We love typo fixes!', ['issue-required']],
+  ['an exemption for something else', 'Every pull request must link an issue. Typo fixes are welcome without tests.', ['issue-required']],
+  ['a typo exemption naming no subject', 'Every pull request must include tests. Typo fixes are welcome without an issue.', ['tests-required']],
+  ['sign-off, which is never exempt', 'All commits must be signed off (`git commit -s`). Typo fixes do not need a sign-off.', ['dco-signoff']],
+  ['an exemption in another section', '## Issues\n\nEvery pull request must link an issue.\n\n## Small fixes\n\nTypo fixes are welcome without an issue.', ['issue-required']],
+  [
+    'an exemption more than three sentences away',
+    'Every pull request must link an issue. Search first. Then ask. Then wait for a reply. Typo fixes are welcome without an issue.',
+    ['issue-required'],
+  ],
+];
+for (const [name, text, expected] of keptCases) {
+  test(`no exemption: ${name}`, () => assert.deepEqual(exemptSummary(fromContributing(text)), expected));
+}
+
+test('no exemption from a CONTRIBUTING sentence for a rule only the PR template states', () => {
+  const rules = extractContributingRules({
+    contributing: { path: 'CONTRIBUTING.md', text: 'Typo fixes are welcome without an issue.' },
+    prTemplate: { path: '.github/pull_request_template.md', text: '- [ ] I linked the issue this PR fixes' },
+  });
+  assert.deepEqual(exemptSummary(rules), ['issue-required']);
+});
+
+test('an exemption three sentences away still counts', () => {
+  const text = 'Every pull request must link an issue. Search first. Then ask. Typo fixes are welcome without an issue.';
+  assert.deepEqual(exemptSummary(fromContributing(text)), ['issue-required:typo']);
+});
+
+test('exemption matching stays fast on long hostile sentences', () => {
+  const hostile = [
+    `Every pull request must link an issue. Typo ${"don't open ".repeat(150)}issue.`,
+    `Every pull request must link an issue. Typo issue ${'larger '.repeat(250)}`,
+    `Every pull request must link an issue. ${'typo issue not '.repeat(200)}`,
+    `Every pull request must link an issue. Typo issue ${'without '.repeat(250)}`,
+    `Every pull request must link an issue. Typo issue ${'unless except '.repeat(150)}`,
+  ];
+  for (const text of hostile) {
+    const started = performance.now();
+    fromContributing(text.repeat(20));
+    assert.ok(performance.now() - started < 200, text.slice(0, 40));
+  }
+});

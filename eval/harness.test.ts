@@ -301,9 +301,24 @@ describe('dataset', () => {
     for (const id of ['qp-first-timer-typo', 'ft-readme-typo-no-issue', 'ft-docs-broken-link', 'ft-docstring-typo', 'ft-docs-example-fix']) {
       assert.equal(triage(byId(id)).priority, 'review-now', id);
     }
-    // Changes a test too, so no docs-only bonus; PR-024's typo exemption is what lifts it.
+    // Changes a test too, so no docs-only bonus, and the typo scanner fails closed on its regex
+    // literal and its template literal deep in the file, so the typo exemption does not cover it either.
     assert.equal(triage(byId('ft-error-message-typo')).priority, 'needs-info');
     for (const id of ['docs-link-spam', 'reg-docs-for-missing-feature']) assert.notEqual(triage(byId(id)).priority, 'review-now', id);
+  });
+
+  it('no longer takes 5 points from typo fixes that CONTRIBUTING lets skip the issue (PR-024)', () => {
+    for (const id of ['qp-first-timer-typo', 'ft-readme-typo-no-issue']) {
+      const c = byId(id);
+      const { contributing, ...noRules } = c;
+      assert.ok(contributing, id);
+      assert.equal(triage(c).score, 75, id);
+      assert.equal(triage(c).score, triage(noRules).score, id);
+      const exemption = 'Small typo fixes are welcome without an issue.\n';
+      assert.ok(contributing.text.includes(exemption), id);
+      const strict: EvalCase = { ...c, contributing: { ...contributing, text: contributing.text.replace(exemption, '') } };
+      assert.equal(triage(strict).score, triage(c).score - 5, id);
+    }
   });
 
   it('runs end to end offline', () => {

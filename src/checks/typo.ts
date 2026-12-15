@@ -129,6 +129,65 @@ export function typoOnlyEdit(path: string, patch: string | undefined): TypoEditR
   return { ok: true, lines };
 }
 
+/** Prose lines longer than this fail closed, which keeps the masking linear and cheap. */
+const MAX_PROSE_LINE_LENGTH = 1_000;
+/** Fence markers, indented code (four spaces or a tab) and lines starting with HTML: code or markup, not prose. */
+const PROSE_CODE_LINE = /^ {0,3}(?:`{3,}|~{3,})|^(?: {4}|\t)|^\s*</;
+/**
+ * Inline code (an unclosed span runs to the end of the line), link destinations, reference link
+ * definitions (`[guide]: ./guide.md`) and labels (`[the guide][guide]`), and HTML tags or autolinks.
+ */
+const PROSE_CODE_SPAN = /`[^`]*`?|\]\([^)]*\)?|^ {0,3}\[[^\]]*\]:.*|\]\[[^\]]*\]?|<[^>]*>?/g;
+/**
+ * A whitespace-separated token that is a URL, an e-mail address, a path (`docs/guide.md`), a file
+ * name (`config.yml`) or a command-line flag (`--cells`): what a reader types, not prose.
+ */
+const PROSE_ADDRESS = /:\/\/|^\(?www\.|@|[/\\]|[A-Za-z0-9]\.[A-Za-z]|^\(?-{1,2}[A-Za-z]/;
+
+/**
+ * True when a patch to a prose document (Markdown, reStructuredText, plain text) only fixes typos:
+ * every changed line replaces one old line, and only whole words change, each by at most
+ * {@link MAX_WORD_EDITS} edits, at most {@link MAX_WORDS_PER_LINE} per line, with punctuation,
+ * digits and spacing unchanged. Words in inline code, link destinations and reference links, HTML
+ * tags, URLs, e-mail addresses, paths, file names and command-line flags count as code. Fails closed when a hunk shows a code fence, indented code or an HTML
+ * line, or when a line is very long. A hunk that starts inside a long fenced block without showing
+ * its fence is read as prose; the line scan cannot tell.
+ */
+export function proseTypoEdit(patch: string | undefined): TypoEditResult {
+  if (patch === undefined) return { ok: false, reason: 'no patch' };
+  const hunks = parseHunksWithContext(patch);
+  if (hunks.length === 0 || hunks.every((h) => h.blocks.length === 0)) return { ok: false, reason: 'no changed lines' };
+  const lines: number[] = [];
+  for (const hunk of hunks) {
+    if (hunk.blocks.some((b) => b.old.length !== b.new.length)) return { ok: false, reason: 'lines added or removed' };
+    const all = [...hunk.old.lines, ...hunk.new.lines];
+    if (all.some((l) => l.length > MAX_PROSE_LINE_LENGTH)) return { ok: false, reason: 'line too long to read' };
+    if (all.some((l) => PROSE_CODE_LINE.test(l))) return { ok: false, reason: 'code block or markup in the change' };
+    for (const block of hunk.blocks) {
+      for (const [k, oi] of block.old.entries()) {
+        const ni = block.new[k] as number;
+        const before = hunk.old.lines[oi] ?? '';
+        const after = hunk.new.lines[ni] ?? '';
+        if (!smallProseEdit(before, proseMask(before), after, proseMask(after), false)) {
+          return { ok: false, reason: 'not a small word fix' };
+        }
+        lines.push(hunk.new.start + ni);
+      }
+    }
+  }
+  return { ok: true, lines };
+}
+
+/** Marks a prose line as comment text, except inline code, links, tags, URLs, addresses, paths and flags. */
+function proseMask(line: string): Uint8Array {
+  const mask = new Uint8Array(line.length).fill(COMMENT);
+  for (const match of line.matchAll(PROSE_CODE_SPAN)) mask.fill(CODE, match.index, match.index + match[0].length);
+  for (const match of line.matchAll(/\S+/g)) {
+    if (PROSE_ADDRESS.test(match[0])) mask.fill(CODE, match.index, match.index + match[0].length);
+  }
+  return mask;
+}
+
 /** Comment-marker directives (`//go:build`, `//export`, `#!`) and well-known tool pragmas, which tools read. */
 const DIRECTIVE =
   /^\s*(?:\/\/|#)[^\s/#]|\b(?:eslint|jshint|jslint|tslint|prettier-ignore|istanbul|c8|biome-ignore|deno-lint-ignore|deno-fmt-ignore|noqa|nolint|nosec|NOSONAR|pylint|mypy|pyright|isort|pragma|cgo)\b|@ts-|@flow\b|@jsx|[#/*]\s*(?:type|fmt|coding)\s*[:=]|-\*-|#\s*(?:include|cgo)\b|go:\w/i;

@@ -1,5 +1,5 @@
 import type { Evidence, PrFile } from '../types.ts';
-import { typoOnlyEdit } from './typo.ts';
+import { proseTypoEdit, typoOnlyEdit } from './typo.ts';
 
 /** Kinds of changed file, by path. */
 export const FILE_CLASSES = ['source', 'test', 'docs', 'config', 'lockfile', 'generated', 'vendored', 'ci'] as const;
@@ -47,6 +47,12 @@ export interface ChurnFlag {
 export interface DocsOnlySignal {
   readonly docsOnly: boolean;
   readonly basis?: 'docs' | 'typo';
+  /**
+   * True when the PR qualifies and every change is a small word fix, prose documents included (see
+   * `proseTypoEdit`). A rewritten README is docs-only but not typo-only. Absent or false otherwise.
+   * Used to honour "typo fixes need no issue" exemptions; it scores nothing on its own.
+   */
+  readonly typoOnly?: boolean;
   /** Why the PR does or does not qualify. Never quotes the PR. */
   readonly message: string;
   readonly evidence: readonly Evidence[];
@@ -336,8 +342,12 @@ function docsOnlySignal(files: readonly PrFile[], classified: readonly Classifie
     for (const line of typo.lines) evidence.push({ note: 'typo fixed in a comment or string', file: file.path, line });
   }
   const docs = classified.filter(isProseDoc).length;
+  const typoOnly = files.every((file, i) => {
+    const c = classified[i];
+    return c === undefined || !isProseDoc(c) || (EDITED.has(file.status) && proseTypoEdit(file.patch).ok);
+  });
   if (evidence.length === 0) {
-    return { docsOnly: true, basis: 'docs', message: `Only changes documentation (${plural(docs, 'file')})`, evidence: [] };
+    return { docsOnly: true, basis: 'docs', typoOnly, message: `Only changes documentation (${plural(docs, 'file')})`, evidence: [] };
   }
-  return { docsOnly: true, basis: 'typo', message: 'Only changes documentation and fixes typos in comments or strings', evidence };
+  return { docsOnly: true, basis: 'typo', typoOnly, message: 'Only changes documentation and fixes typos in comments or strings', evidence };
 }
