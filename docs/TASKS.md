@@ -212,7 +212,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for each exemption phrasing in the eval set's CONTRIBUTING files, an exemption that does not match the PR (rule still applies), a negated exemption ("even typo fixes need an issue") and the quickparse case `qp-first-timer-typo` no longer losing the 5 points.
 
 ### PR-025 Weakened-assertion signal
-- Status: review (PR #28)
+- Status: done (PR #28)
 - Size: M
 - Depends on: PR-004
 - Goal: `analyzeTests` reports `assertionsWeakened` when a PR that links an issue changes no source files outside tests and its test changes remove or loosen assertions: removed `assert`/`expect` lines with nothing added in their place, `toBe`/`toEqual`/`assertEqual` replaced by weaker matchers (`toBeDefined`, `toBeTruthy`, `assertIsNotNone`), or expected literals changed to match new output. A tests-only PR that only adds cases (`ft-tests-only`) is not flagged. It scores through the existing `testsRemovedOrSkipped` weight. Item 4 of PLAN's launch-bar gap.
