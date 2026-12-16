@@ -18,11 +18,24 @@ type AssertLanguage = 'js' | 'python' | 'go';
 
 type Strength = 'strong' | 'weak' | 'other';
 
-/** A literal in a line: its text and its parenthesis depth. */
+/** A literal in a line: its text, its parenthesis depth and the call argument it sits in. */
 interface Literal {
   readonly text: string;
   readonly depth: number;
   readonly start: number;
+  /** Index of the argument in the innermost enclosing call (or of the top-level comma-separated part). */
+  readonly arg: number;
+  /** The identifier just before the innermost enclosing `(`, or '' when there is none. */
+  readonly callee: string;
+  /** True for the value of a Python `msg=` keyword argument. */
+  readonly msgKeyword: boolean;
+}
+
+/** An open bracket while lexing; commas count arguments only directly inside a `(`. */
+interface Group {
+  readonly open: string;
+  readonly callee: string;
+  arg: number;
 }
 
 /** An assertion or expectation line of a patch, read lexically. */
@@ -69,6 +82,12 @@ const GO_WEAK = /(?<![\w.])(?:assert|require)\.(?:NotNil|NotEmpty|NotZero|True|N
 /** Go failure reports: their literals are messages, never expected values. */
 const GO_REPORT = /(?<![\w.])t\.(?:Error|Errorf|Fatal|Fatalf|Log|Logf)\s*\(/;
 
+/** Assertions with one operand, so their second argument is the message. */
+const JS_ONE_OPERAND = /(?<![\w$.])assert(?:\.ok)?\s*\(|(?<![\w$.])t\.(?:true|false|truthy|falsy|ok|notOk|pass)\s*\(/;
+const PY_ONE_OPERAND = /(?<![\w.])self\.assert(?:True|False|IsNone|IsNotNone)\s*\(/;
+/** testify assertions on one value after `t`, so their third argument is the message. */
+const GO_ONE_OPERAND = /(?<![\w.])(?:assert|require)\.(?:True|False|Nil|NotNil|Empty|NotEmpty|Zero|NotZero|NoError|Error)f?\s*\(/;
+
 /** A `want := …`, `expected = …` or `want: …` line in any language. */
 const EXPECTATION_KEY = /(?<![\w$.])(?:[Ww]ant(?:ed)?|WANT|[Ee]xpected|EXPECTED|[Ee]xp)(?:[A-Z_]\w*)?\s*(?::=|=(?!=)|:(?!:))/;
 
@@ -100,22 +119,33 @@ function codeOf(text: string, language: AssertLanguage): string {
 
 /**
  * Reads one line into a skeleton (literals replaced, whitespace dropped) and its literals
- * with their parenthesis depth. A line comment ends the scan. `undefined` for an unclosed
- * string, so a line split across strings is never compared. Linear in the line length.
+ * with their parenthesis depth, argument index and enclosing callee. A line comment ends
+ * the scan. `undefined` for an unclosed string, so a line split across strings is never
+ * compared. Linear in the line length.
  */
 function lex(code: string, language: AssertLanguage): { skeleton: string; literals: Literal[] } | undefined {
   const literals: Literal[] = [];
+  const groups: Group[] = [];
+  const calls: Group[] = [];
+  let topArg = 0;
+  let lastWord = '';
   let skeleton = '';
   let depth = 0;
   let i = 0;
+  const push = (text: string): void => {
+    const call = calls[calls.length - 1];
+    const msgKeyword = language === 'python' && /(?:^|[(,])msg=$/.test(skeleton.slice(-5));
+    literals.push({ text, depth, start: skeleton.length, arg: call?.arg ?? topArg, callee: call?.callee ?? '', msgKeyword });
+    skeleton += '\0';
+    lastWord = '';
+  };
   while (i < code.length) {
     const ch = code[i] as string;
     if (ch === '"' || ch === "'" || ch === '`') {
       let j = i + 1;
       while (j < code.length && code[j] !== ch) j += code[j] === '\\' ? 2 : 1;
       if (j >= code.length) return undefined;
-      literals.push({ text: code.slice(i, j + 1), depth, start: skeleton.length });
-      skeleton += '\0';
+      push(code.slice(i, j + 1));
       i = j + 1;
       continue;
     }
@@ -126,8 +156,7 @@ function lex(code: string, language: AssertLanguage): { skeleton: string; litera
       const match = NUMBER.exec(code);
       const end = NUMBER.lastIndex;
       if (match) {
-        literals.push({ text: code.slice(i, end), depth, start: skeleton.length });
-        skeleton += '\0';
+        push(code.slice(i, end));
         i = end;
         continue;
       }
@@ -136,17 +165,40 @@ function lex(code: string, language: AssertLanguage): { skeleton: string; litera
       IDENTIFIER.lastIndex = i;
       const word = (IDENTIFIER.exec(code) as RegExpExecArray)[0];
       if (KEYWORD_LITERALS.has(word)) {
-        literals.push({ text: word, depth, start: skeleton.length });
-        skeleton += '\0';
+        push(word);
       } else {
         skeleton += word;
+        lastWord = word;
       }
       i += word.length;
       continue;
     }
-    if (ch === '(') depth++;
-    if (ch === ')') depth = Math.max(0, depth - 1);
-    if (!/\s/.test(ch)) skeleton += ch;
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+      const group = { open: ch, callee: lastWord, arg: 0 };
+      groups.push(group);
+      calls.push(group);
+    } else if (ch === '[' || ch === '{') {
+      groups.push({ open: ch, callee: '', arg: 0 });
+    } else if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+      // Close any brackets left open inside the call, then the call itself.
+      let closed = groups.pop();
+      while (closed !== undefined && closed.open !== '(') closed = groups.pop();
+      calls.pop();
+    } else if ((ch === ']' || ch === '}') && groups.length > 0 && (groups[groups.length - 1] as Group).open !== '(') {
+      groups.pop();
+    } else if (ch === ',') {
+      const top = groups[groups.length - 1];
+      if (top === undefined) topArg++;
+      else if (top.open === '(') top.arg++;
+    }
+    lastWord = '';
+    skeleton += ch;
     i++;
   }
   return { skeleton, literals };
@@ -192,21 +244,46 @@ function depthAt(prefix: string): number {
   return depth;
 }
 
-/** Strength of an assertion and the paren depth its expected value sits at. */
-function classify(code: string, language: AssertLanguage): { strength: Strength; depth: number; report: boolean } | undefined {
+/**
+ * How an assertion line reads: its strength, the paren depth its expected value sits at,
+ * and the argument index from which arguments are messages (`assert.equal(a, b, msg)`).
+ */
+interface Shape {
+  readonly strength: Strength;
+  readonly depth: number;
+  /** Go failure reports, whose literals are all messages. */
+  readonly report: boolean;
+  readonly messageFrom: number;
+}
+
+/** Strength of an assertion, where its expected value sits and where its message starts. */
+function classify(code: string, language: AssertLanguage): Shape | undefined {
   if (language === 'js') {
     if (!JS_ASSERT.test(code)) return undefined;
-    return { strength: JS_STRONG.test(code) ? 'strong' : JS_WEAK.test(code) ? 'weak' : 'other', depth: 1, report: false };
+    const strength = JS_STRONG.test(code) ? 'strong' : JS_WEAK.test(code) ? 'weak' : 'other';
+    return { strength, depth: 1, report: false, messageFrom: JS_ONE_OPERAND.test(code) ? 1 : 2 };
   }
   if (language === 'python') {
     if (!PY_ASSERT.test(code)) return undefined;
     const strength = PY_STRONG.test(code) ? 'strong' : PY_WEAK.test(code) ? 'weak' : 'other';
-    return { strength, depth: PY_STATEMENT.test(code) ? 0 : 1, report: false };
+    // `assert cond, msg`: the message follows the first top-level comma.
+    if (PY_STATEMENT.test(code)) return { strength, depth: 0, report: false, messageFrom: 1 };
+    return { strength, depth: 1, report: false, messageFrom: PY_ONE_OPERAND.test(code) ? 1 : 2 };
   }
   if (GO_ASSERT.test(code)) {
-    return { strength: GO_STRONG.test(code) ? 'strong' : GO_WEAK.test(code) ? 'weak' : 'other', depth: 1, report: GO_REPORT.test(code) };
+    const strength = GO_STRONG.test(code) ? 'strong' : GO_WEAK.test(code) ? 'weak' : 'other';
+    // testify takes `t` first: `assert.Equal(t, expected, actual, msgAndArgs...)`.
+    return { strength, depth: 1, report: GO_REPORT.test(code), messageFrom: GO_ONE_OPERAND.test(code) ? 2 : 3 };
   }
   return undefined;
+}
+
+/** True when a literal can hold the expected value of an assertion of this shape. */
+function inExpectedPosition(literal: Literal, shape: Shape): boolean {
+  if (shape.report || literal.depth !== shape.depth || literal.msgKeyword) return false;
+  // Jest and Vitest: `expect(actual)` holds the value under test, the matcher the expectation.
+  if (literal.callee === 'expect') return false;
+  return literal.arg < shape.messageFrom;
 }
 
 /** Reads an added or removed line as an assertion or expectation line, or `undefined`. */
@@ -222,9 +299,9 @@ function readLine(text: string, line: number, language: AssertLanguage): AssertL
   const literals = lexed?.literals ?? [];
   let expected = new Set<number>();
   if (keyed) expected = keyRegion(code, skeleton, literals, language);
-  else if (kind?.report !== true) {
-    const depth = compare ? 0 : (kind?.depth ?? 1);
-    literals.forEach((literal, n) => literal.depth === depth && expected.add(n));
+  else {
+    const shape = kind ?? { strength: 'other', depth: 0, report: false, messageFrom: Infinity };
+    literals.forEach((literal, n) => inExpectedPosition(literal, shape) && expected.add(n));
   }
   return { text: text.trim(), skeleton, literals, expected, counts: kind !== undefined, strength: kind?.strength ?? 'other', line };
 }
@@ -305,6 +382,11 @@ function expectationChanged(before: AssertLine, after: AssertLine): boolean {
   return changed;
 }
 
+/** A strong assertion `before` replaced by the weak `after`. */
+function loosened(file: string, before: AssertLine, after: AssertLine): WeakenedAssertion {
+  return { file, line: after.line, kind: 'loosened', quote: quoteOf(after.text), was: quoteOf(before.text) };
+}
+
 /** Weakenings in one block, plus its unpaired removed and added assertions. */
 function compareBlock(file: string, removed: AssertLine[], added: AssertLine[]) {
   const found: WeakenedAssertion[] = [];
@@ -327,9 +409,7 @@ function compareBlock(file: string, removed: AssertLine[], added: AssertLine[]) 
   for (let n = 0; n < pairs; n++) {
     const r = rest[n] as AssertLine;
     const a = addedRest[n] as AssertLine;
-    if (r.strength === 'strong' && a.strength === 'weak') {
-      found.push({ file, line: a.line, kind: 'loosened', quote: quoteOf(a.text), was: quoteOf(r.text) });
-    }
+    if (r.strength === 'strong' && a.strength === 'weak') found.push(loosened(file, r, a));
   }
   return { found, removed: rest.slice(pairs), added: addedRest.slice(pairs) };
 }
@@ -344,14 +424,16 @@ export interface TestPatch {
  * Finds assertions that test patches removed or weakened, for JavaScript and TypeScript,
  * Python and Go. In each run of changed lines, an identical added line cancels a removed
  * one; a removed assertion whose added twin differs only in literals is
- * `expectation-changed` when every changed literal is the expected value (the argument of
+ * `expectation-changed` when every changed literal is the expected value (an operand of
  * the assertion call, either side of a Python `assert` or a Go `if` comparison, or the value
- * of a `want`/`expected` key), never an input or a message; remaining lines pair in order,
- * and a strong matcher (`toBe`, `toEqual`, `assertEqual`, `assert.Equal`) replaced by a weak
- * one (`toBeDefined`, `toBeTruthy`, `assertIsNotNone`, `assert.NotNil`) is `loosened`.
- * A removed assertion left over is `removed` unless an added assertion in the same file,
- * or the same line in another file, takes its place, so moving or renaming a test is not a
- * weakening. Comment lines are ignored. Linear in the patch size.
+ * of a `want`/`expected` key), never an input, the actual inside `expect(…)` or a message
+ * (`assert.equal(a, b, msg)`, `msg=`, `assert x, msg`, testify's `msgAndArgs`); remaining
+ * lines pair in order, and a strong matcher (`toBe`, `toEqual`, `assertEqual`,
+ * `assert.Equal`) replaced by a weak one (`toBeDefined`, `toBeTruthy`, `assertIsNotNone`,
+ * `assert.NotNil`) is `loosened`. A removed assertion left over is `removed` unless an added
+ * assertion in the same file, or the same line in another file, takes its place, so moving
+ * or renaming a test is not a weakening; a weak assertion elsewhere in the file standing in
+ * for a strong one is still `loosened`. Comment lines are ignored. Linear in the patch size.
  */
 export function findWeakenedAssertions(patches: readonly TestPatch[]): WeakenedAssertion[] {
   const found: WeakenedAssertion[] = [];
@@ -370,8 +452,14 @@ export function findWeakenedAssertions(patches: readonly TestPatch[]): WeakenedA
       removed.push(...result.removed.filter((l) => l.counts));
       added.push(...result.added.filter((l) => l.counts));
     }
-    // Added assertions in the same file stand in for removed ones (a test rewritten or moved).
+    // Added assertions in the same file stand in for removed ones (a test rewritten or moved),
+    // in order, but a weak one standing in for a strong one is still a loosening.
     const used = Math.min(removed.length, added.length);
+    for (let n = 0; n < used; n++) {
+      const r = removed[n] as AssertLine;
+      const a = added[n] as AssertLine;
+      if (r.strength === 'strong' && a.strength === 'weak') found.push(loosened(path, r, a));
+    }
     orphans.push(...removed.slice(used).map((line) => ({ file: path, line })));
     spare.push(...added.slice(used));
   }

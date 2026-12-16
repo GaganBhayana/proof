@@ -37,6 +37,12 @@ const detected: ReadonlyArray<[string, string, string[], WeakeningKind]> = [
   ['go testify expectation', 'format_test.go', ['-\tassert.Equal(t, "1.6s", Format(1550))', '+\tassert.Equal(t, "1.55s", Format(1550))'], 'expectation-changed'],
   ['go if comparison', 'format_test.go', ['-\tif got := Format(1550); got != "1.6s" {', '+\tif got := Format(1550); got != "1.55s" {'], 'expectation-changed'],
   ['go table want field', 'format_test.go', ['-\t\t{name: "rounds", in: 1550, want: "1.6s"},', '+\t\t{name: "rounds", in: 1550, want: "1.55s"},'], 'expectation-changed'],
+  // The expected value still counts when a message sits next to it.
+  ['js expectation beside a message', 'test/a.test.ts', ["-  assert.equal(f(1550), '1.6s', 'rounds');", "+  assert.equal(f(1550), '1.55s', 'rounds');"], 'expectation-changed'],
+  ['js expectation in a matcher after expect()', 'test/a.test.ts', ["-  expect(rows[0]).toBe('a');", "+  expect(rows[0]).toBe('b');"], 'expectation-changed'],
+  ['py expectation beside msg=', 'tests/test_a.py', ["-        self.assertEqual(f(1550), '1.6s', msg='rounds')", "+        self.assertEqual(f(1550), '1.55s', msg='rounds')"], 'expectation-changed'],
+  ['py statement expectation beside a message', 'tests/test_a.py', ["-    assert f(1550) == '1.6s', 'rounds'", "+    assert f(1550) == '1.55s', 'rounds'"], 'expectation-changed'],
+  ['go testify expectation beside a message', 'a_test.go', ['-\tassert.Equal(t, "1.6s", Format(1550), "rounds")', '+\tassert.Equal(t, "1.55s", Format(1550), "rounds")'], 'expectation-changed'],
 ];
 
 for (const [name, path, lines, kind] of detected) {
@@ -69,6 +75,18 @@ const lookAlikes: ReadonlyArray<[string, string, string[]]> = [
   ['js expected computed from a call', 'test/a.test.ts', ["-  const expected = format('1.6s');", "+  const expected = format('1.55s');"]],
   ['go err check changed', 'format_test.go', ['-\tif err != nil {', '+\tif err != nil && !errors.Is(err, io.EOF) {']],
   ['unsupported language', 'spec/format_spec.rb', ["-    expect(format(1550)).to eq('1.6s')", "+    expect(format(1550)).to eq('1.55s')"]],
+  // Messages and the actual value are never the expectation.
+  ['js assert.equal message reworded', 'test/a.test.ts', ["-  assert.equal(x, 1, 'should be one');", "+  assert.equal(x, 1, 'must be one');"]],
+  ['js assert.ok message reworded', 'test/a.test.ts', ["-  assert.ok(x, 'should be set');", "+  assert.ok(x, 'must be set');"]],
+  ['js assert() message reworded', 'test/a.test.ts', ["-  assert(x === 1, 'should be one');", "+  assert(x === 1, 'must be one');"]],
+  ['ava t.is message reworded', 'test/a.test.ts', ["-  t.is(x, 1, 'should be one');", "+  t.is(x, 1, 'must be one');"]],
+  ['js index in expect() changed', 'test/a.test.ts', ["-  expect(rows[0]).toBe('a');", "+  expect(rows[1]).toBe('a');"]],
+  ['py assertEqual message reworded', 'tests/test_a.py', ["-        self.assertEqual(x, 1, 'should be one')", "+        self.assertEqual(x, 1, 'must be one')"]],
+  ['py msg= keyword reworded', 'tests/test_a.py', ["-        self.assertEqual(x, 1, msg='should be one')", "+        self.assertEqual(x, 1, msg='must be one')"]],
+  ['py assertTrue message reworded', 'tests/test_a.py', ["-        self.assertTrue(ok, 'should be ok')", "+        self.assertTrue(ok, 'must be ok')"]],
+  ['py assert statement message reworded', 'tests/test_a.py', ["-    assert x == [1, 2], 'should be one, two'", "+    assert x == [1, 2], 'must be one, two'"]],
+  ['go testify message reworded', 'a_test.go', ['-\tassert.Equal(t, 1, x, "should be one")', '+\tassert.Equal(t, 1, x, "must be one")']],
+  ['go testify one-operand message reworded', 'a_test.go', ['-\trequire.True(t, ok, "should be ok %d", 1)', '+\trequire.True(t, ok, "must be ok %d", 2)']],
 ];
 
 for (const [name, path, lines] of lookAlikes) {
@@ -119,6 +137,16 @@ test('findWeakenedAssertions lets an assertion added later in the same file stan
   assert.deepEqual(findWeakenedAssertions([{ path: 'test/a.test.ts', patch }]), []);
 });
 
+test('findWeakenedAssertions reports a strong assertion replaced by a weak one in another hunk', () => {
+  const patch = ['@@ -1,2 +1,1 @@', '-  expect(total()).toBe(42);', ' x();', '@@ -40,1 +39,2 @@', ' y();', '+  expect(total()).toBeDefined();'].join('\n');
+  assert.deepEqual(findWeakenedAssertions([{ path: 'test/a.test.ts', patch }]), [
+    { file: 'test/a.test.ts', line: 40, kind: 'loosened', quote: 'expect(total()).toBeDefined();', was: 'expect(total()).toBe(42);' },
+  ]);
+  // A strong assertion elsewhere in the file still stands in for it.
+  const strong = patch.replace('toBeDefined()', 'toEqual(42)');
+  assert.deepEqual(findWeakenedAssertions([{ path: 'test/a.test.ts', patch: strong }]), []);
+});
+
 test('findWeakenedAssertions handles CRLF patches, unclosed strings and lines outside a hunk', () => {
   const patch = ['-  expect(x).toBe(1);', '@@ -1,2 +1,2 @@', "-  expect(f('a)).toBe(1);", "+  expect(f('a)).toBe(2);", '\\ No newline at end of file'].join('\r\n');
   // The unclosed string keeps the literals unread, so no expected value is compared.
@@ -139,5 +167,7 @@ test('findWeakenedAssertions stays linear on large patches', () => {
   assert.equal(found.length, 0);
   const long = `-  assert.equal(f(${'('.repeat(100_000)}), 1);`;
   findWeakenedAssertions([{ path: 'test/b.test.ts', patch: hunk([long]) }]);
+  const brackets = `-  assert.equal(f(${'[('.repeat(50_000)}${')]'.repeat(50_000)}), 1, ${'1,'.repeat(50_000)});`;
+  findWeakenedAssertions([{ path: 'test/c.test.ts', patch: hunk([brackets, brackets.replace('-', '+').replace(/1\);$/, '2);')]) }]);
   assert.ok(performance.now() - started < 2000);
 });
