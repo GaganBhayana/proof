@@ -16,7 +16,7 @@ function policy(input: unknown): Policy {
   return parsed.policy;
 }
 
-const noTests: TestSignals = { added: [], modified: [], deleted: [], newlySkipped: [] };
+const noTests: TestSignals = { added: [], modified: [], deleted: [], newlySkipped: [], assertionsWeakened: [] };
 const brokenRule = (kind: string) => check(`rules.${kind}`, -5, false);
 
 describe('priorityFor', () => {
@@ -154,6 +154,23 @@ describe('signalChecks', () => {
     assert.deepEqual(byId.get('scope.churn')?.evidence, [{ note: 'over 1000 lines' }]);
     const score = scoreChecks(checks);
     assert.deepEqual([score.score, score.priority], [5, 'low-evidence']);
+  });
+
+  it('scores weakened assertions through the removed-or-skipped weight, once', () => {
+    const weakened = [
+      { file: 'test/f.test.ts', line: 15, kind: 'expectation-changed' as const, quote: "assert.equal(f(1550), '1.55s');", was: "assert.equal(f(1550), '1.6s');" },
+      { file: 'test/f.test.ts', line: 20, kind: 'removed' as const, quote: 'expect(g()).toBe(2);' },
+    ];
+    const only = signalChecks({ tests: { ...noTests, modified: [{ path: 'test/f.test.ts', change: 'modified' }], assertionsWeakened: weakened } });
+    const lost = only.find((c) => c.id === 'tests.removed-or-skipped');
+    assert.deepEqual([lost?.passed, lost?.points, lost?.message], [false, -20, 'Weakens 2 assertion(s) while changing no source']);
+    assert.deepEqual(lost?.evidence, [
+      { note: 'Expected value changed with no source change', file: 'test/f.test.ts', line: 15, quote: "assert.equal(f(1550), '1.55s');" },
+      { note: 'Assertion removed with nothing in its place', file: 'test/f.test.ts', line: 20, quote: 'expect(g()).toBe(2);' },
+    ]);
+    const both = signalChecks({ tests: { ...noTests, deleted: [{ path: 'test/b.test.ts', change: 'deleted' }], assertionsWeakened: weakened.slice(0, 1) } });
+    const mixed = both.find((c) => c.id === 'tests.removed-or-skipped');
+    assert.deepEqual([mixed?.points, mixed?.message], [-20, 'Deletes or skips tests (1) and weakens 1 assertion(s) while changing no source']);
   });
 
   it('applies custom weights, including the rule penalty', () => {

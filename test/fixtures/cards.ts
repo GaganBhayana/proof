@@ -18,7 +18,7 @@ function card(signals: ScoreSignals): CardInput {
 export const reviewNowCard: CardInput = card({
   linkedIssues: [{ owner: 'acme', repo: 'widgets', number: 12, strength: 'closing' }],
   issueMatch: 0.8,
-  tests: { added: [{ path: 'src/config.test.ts', change: 'added' }], modified: [], deleted: [], newlySkipped: [] },
+  tests: { added: [{ path: 'src/config.test.ts', change: 'added' }], modified: [], deleted: [], newlySkipped: [], assertionsWeakened: [] },
   ci: 'passing',
   churn: [],
   rules: [rule('issue-required', true, 'Links an issue as CONTRIBUTING.md asks.')],
@@ -28,7 +28,7 @@ export const reviewNowCard: CardInput = card({
 export const needsInfoCard: CardInput = card({
   linkedIssues: [{ owner: 'acme', repo: 'widgets', number: 12, strength: 'mention' }],
   issueMatch: 0.2,
-  tests: { added: [], modified: [], deleted: [], newlySkipped: [] },
+  tests: { added: [], modified: [], deleted: [], newlySkipped: [], assertionsWeakened: [] },
   ci: 'passing',
   churn: [
     {
@@ -64,6 +64,7 @@ export const lowEvidenceCard: CardInput = card({
         quote: "it.skip('x', () => {}) // <!-- proof:card --> `` ``` @maintainer see #99",
       },
     ],
+    assertionsWeakened: [],
   },
   ci: 'failing',
   churn: [

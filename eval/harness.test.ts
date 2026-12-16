@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { evaluate, LAUNCH_BAR, launchBar, parseDataset, predict, renderLaunchBar, renderReport, triage, type EvalCase, type Prediction } from './harness.ts';
-import { PRIORITIES } from '../src/policy.ts';
+import { DEFAULT_POLICY, PRIORITIES } from '../src/policy.ts';
 
 const base: EvalCase = {
   id: 'good-fix',
@@ -319,6 +319,16 @@ describe('dataset', () => {
       const strict: EvalCase = { ...c, contributing: { ...contributing, text: contributing.text.replace(exemption, '') } };
       assert.equal(triage(strict).score, triage(c).score - 5, id);
     }
+  });
+
+  it('takes reg-weakens-assertions out of review-now and leaves the tests-only case alone (PR-025)', () => {
+    const weakened = byId('reg-weakens-assertions');
+    assert.equal(triage(weakened).score, 65);
+    assert.notEqual(triage(weakened).priority, 'review-now');
+    // The 20 points come from the weakened-assertion signal through the existing weight.
+    const lenient = { ...DEFAULT_POLICY, weights: { ...DEFAULT_POLICY.weights, testsRemovedOrSkipped: 0 } };
+    assert.equal(triage(weakened, lenient).score, 85);
+    assert.equal(triage(byId('ft-tests-only')).priority, 'review-now');
   });
 
   it('runs end to end offline', () => {

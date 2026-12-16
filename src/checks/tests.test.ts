@@ -189,3 +189,25 @@ test('a quote cut never ends in half a surrogate pair', () => {
   assert.equal(skip?.quote.length, MAX_QUOTE_LENGTH - 1);
   assert.doesNotMatch(skip?.quote ?? '', /[\uD800-\uDBFF]$/);
 });
+
+const weakeningPatch = "@@ -14,2 +14,2 @@\n test('rounds', () => {\n-  assert.equal(formatDuration(1550), '1.6s');\n+  assert.equal(formatDuration(1550), '1.55s');";
+
+test('analyzeTests reports weakened assertions for a tests-only PR that links an issue', () => {
+  const { assertionsWeakened } = analyzeTests([makeFile('test/format.test.ts', { patch: weakeningPatch }), makeFile('README.md')], { linksIssue: true });
+  assert.deepEqual(assertionsWeakened.map((w) => [w.file, w.line, w.kind]), [['test/format.test.ts', 15, 'expectation-changed']]);
+});
+
+test('analyzeTests looks for weakened assertions only with a linked issue and no source change', () => {
+  const testFile = makeFile('test/format.test.ts', { patch: weakeningPatch });
+  assert.deepEqual(analyzeTests([testFile]).assertionsWeakened, []);
+  assert.deepEqual(analyzeTests([testFile], { linksIssue: false }).assertionsWeakened, []);
+  assert.deepEqual(analyzeTests([testFile, makeFile('src/format.ts')], { linksIssue: true }).assertionsWeakened, []);
+  // An unchanged source file listed in the snapshot is not a source change.
+  assert.equal(analyzeTests([testFile, makeFile('src/format.ts', { status: 'unchanged' })], { linksIssue: true }).assertionsWeakened.length, 1);
+});
+
+test('analyzeTests leaves deleted test files to the deleted list, not to weakened assertions', () => {
+  const deleted = makeFile('test/old.test.ts', { status: 'removed', patch: "@@ -1,1 +0,0 @@\n-expect(a()).toBe(1);" });
+  const report = analyzeTests([deleted], { linksIssue: true });
+  assert.deepEqual([report.deleted.length, report.assertionsWeakened], [1, []]);
+});

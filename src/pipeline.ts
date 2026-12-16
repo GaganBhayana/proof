@@ -85,7 +85,7 @@ export function triagePr(inputs: TriageInputs, policy: Policy = DEFAULT_POLICY):
   const signals: ScoreSignals = {
     linkedIssues: pr.linkedIssues,
     ...(issues.length > 0 ? { issueMatch: matchIssues(issues, pr.files).score } : {}),
-    tests: analyzeTests(pr.files),
+    tests: analyzeTests(pr.files, { linksIssue: pr.linkedIssues.length > 0 }),
     churn: scope.churn,
     docsOnly: scope.docsOnly,
     ci: ciState(pr.checks),

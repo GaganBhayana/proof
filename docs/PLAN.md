@@ -23,7 +23,7 @@ MVP (launch 29 Jan 2027):
 1. **Trigger:** `pull_request` opened, synchronize, reopened, edited; `/proof recheck` comment. `src/commands.ts` accepts the command only alone on a line (any case, trailing spaces allowed) outside code, quotes and HTML comments, and only from commenters with `admin`, `maintain` or `write` permission.
 2. **Linked issue match:** extract linked issues (closing keywords, URLs, `#n`), fetch them, compare the issue's ask with the PR's diff and description (keyword overlap first, model summary second).
 3. **Diff scope check:** files and areas touched versus what the description claims; flag unrelated churn (lockfiles, formatting-only files, generated code) and very large diffs.
-4. **Tests signal:** did tests change or get added; were tests deleted or skipped (`.skip`, `@pytest.mark.skip`, `xit`).
+4. **Tests signal:** did tests change or get added; were tests deleted or skipped (`.skip`, `@pytest.mark.skip`, `xit`); in a PR that links an issue and changes no source, were assertions removed, loosened or given new expected values.
 5. **CONTRIBUTING rules:** parse CONTRIBUTING.md and the PR template into checkable rules (issue required, tests required, sign-off, changelog entry, single topic), plus rules in `.proof.yml`. Exemptions stated next to a rule ("small typo fixes are welcome without an issue", "documentation changes do not require tests") are honoured.
 6. **CI status:** read check runs and statuses for the head commit.
 7. **Reproduction (opt-in):** if the issue contains a failing test or repro command and the repo opts in, run it on the base and head commits in a sandbox (the repo's own Actions runner by default) and record before/after. `src/extract/repro.ts` finds the commands (shell code fences and inline code under "Steps to reproduce") and failing test ids (pytest, Go, Jest, Vitest, JUnit, TAP); they are untrusted text and only ever run inside the sandbox.
@@ -74,7 +74,7 @@ GitHub webhook ──► forge-core app server ──► queue ──► PRoof p
 
 ## Scoring model (v1, transparent)
 
-Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped (−20), CI passing (+10) or failing (−10), rules violated (−5 each, max −20), unrelated churn (−10), docs-only (+15: every changed file is docs, or the only other edits are typo fixes in comments, docstrings or prose strings; never with test changes or churn), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
+Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped, or assertions weakened in a tests-only PR that links an issue (−20, once), CI passing (+10) or failing (−10), rules violated (−5 each, max −20), unrelated churn (−10), docs-only (+15: every changed file is docs, or the only other edits are typo fixes in comments, docstrings or prose strings; never with test changes or churn), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
 
 ## Evaluation
 
@@ -104,7 +104,7 @@ Lowering the threshold trades newcomer harm for much worse precision, so it is n
 1. A docs-only or typo-only signal that stands in for the linked-issue and tests points (the +15 row), covering one-word fixes in comments, docstrings and error strings (`ft-docstring-typo`, `ft-error-message-typo` stay false positives without it). Done in PR-023; see below.
 2. Honour "typo fixes need no issue" exemptions when evaluating CONTRIBUTING rules, so a stricter `ruleViolation` does not hit typo fixes (why the combined row is worse for newcomers than docs +15 alone). Done in PR-024; see below.
 3. Stricter `testsRemovedOrSkipped` and `ruleViolation`, which clear `qp-skips-test` and `go-fix-no-tests` without touching newcomers.
-4. A signal for tests whose assertions change while no source changes in a PR that closes a bug (`reg-weakens-assertions`), kept apart from tests-only PRs that add cases (`ft-tests-only`).
+4. A signal for tests whose assertions change while no source changes in a PR that closes a bug (`reg-weakens-assertions`), kept apart from tests-only PRs that add cases (`ft-tests-only`). Done in PR-025; see below.
 5. Committed build output (`qp-commits-dist`, 81) needs more than −20 churn to leave `review-now`; consider making a `generated` flag a CONTRIBUTING-style rule violation as well.
 
 ### With the docs-only signal (PR-023, 14 Dec 2026)
@@ -132,6 +132,19 @@ An issue, tests or changelog rule (never sign-off) records `exempt: ['typo' | 'd
 | docs +15, skip −30, rule −10, churn −20 together | 4/24, 15/17, 72.5% | 2/24, 17/19, 77.5% |
 
 With default weights the report is byte-identical: `qp-first-timer-typo` and `ft-readme-typo-no-issue` now score 75 instead of 70 (the 5 points quickparse's issue rule took), but were already `review-now`. The gain is that stricter rule penalties no longer hit newcomers' typo fixes, which is what PR-027 needs. `ft-error-message-typo` stays at 65: it changes a test, so it is not docs-only, and the typo scanner fails closed on its test's regex literal and on its template literal deep in a file, so the exemption does not cover it. It remains the only first-time false positive with default weights; under stricter rule penalties `ft-docstring-typo` joins it, since that repository's CONTRIBUTING asks for regression tests with no typo exemption.
+
+### With the weakened-assertion signal (PR-025, 16 Dec 2026)
+
+`analyzeTests` reports `assertionsWeakened` only for a PR that links an issue (closing or mentioning) and changes no file `classifyPath` calls source, and only in JavaScript and TypeScript, Python and Go test files (`src/checks/assertions.ts`). Lines are read lexically, comments ignored, in each run of changed lines with no context between them. An added line identical to a removed one cancels it. A removed assertion whose added twin differs only in literals is `expectation-changed` when every changed literal is in the expected position: an argument of the assertion call (`assert.equal(…)`, `expect(…).toBe(…)`, `self.assertEqual(…)`, `assert.Equal(t, …)`), either side of a Python `assert` or a Go `if` comparison, or the value of a `want`/`expected` key (`want := …`, `expected = …`, `want: …` in a table row). A literal inside a nested call is an input, so `parseBytes('5kb')` → `'5KB'` is not flagged; neither is the actual inside Jest's `expect(…)` (`rows[0]` → `rows[1]`), nor a message: arguments from the message position on (`assert.equal(a, b, msg)`, `assertTrue(x, msg)`, `msg=`, `assert x == 1, msg`, testify's `msgAndArgs`) and Go `t.Errorf` text. Remaining lines pair in order, and a strong matcher (`toBe`, `toEqual`, `assert.equal`, `assertEqual`, `assert x == …`, `assert.Equal`, `require.Equal`) replaced by a weak one (`toBeDefined`, `toBeTruthy`, `not.toBeNull`, `assert.ok`, `assertIsNotNone`, bare `assert x`, `assert.NotNil`, `NoError`, `True`) is `loosened`. A removed assertion left over, commented out included, is `removed` unless an added assertion in the same file, or the same line in another test file, takes its place, so renaming, restructuring or moving a test is not a weakening; a weak assertion added elsewhere in the file in place of a removed strong one is still `loosened`. Positional Go table rows (`{1550, "1.6s"}`), Java and Ruby are not read. Each weakening is evidence on `tests.removed-or-skipped`, which still costs `testsRemovedOrSkipped` once however many tests were lost.
+
+| Change | Before PR-025 (first-time FP, `review-now` precision, accuracy) | With weakened assertions |
+| --- | --- | --- |
+| Default weights | 1/24, 18/22, 67.5% | 1/24, 18/21, 67.5% |
+| `testsRemovedOrSkipped` −20 → −30 | 1/24, 18/21, 67.5% | 1/24, 18/20, 67.5% |
+| `ruleViolation` −5 → −10 | 2/24, 17/20, 72.5% | 2/24, 17/19, 72.5% |
+| skip −30, rule −10, churn −20 together | 2/24, 17/19, 77.5% | 2/24, 17/18, 77.5% |
+
+`reg-weakens-assertions` drops from 85 to 65 and leaves `review-now` for `needs-info`; no other case moves, and `ft-tests-only` stays `review-now`. Accuracy is unchanged because the case is labelled `low-evidence` (below 40), which −20 alone cannot reach; PR-027 decides whether a stricter weight should.
 
 ## Milestones
 
