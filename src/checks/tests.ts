@@ -1,5 +1,8 @@
 import type { PrFile } from '../types.ts';
+import { findWeakenedAssertions, type TestPatch, type WeakenedAssertion } from './assertions.ts';
 import { classifyPath } from './scope.ts';
+
+export type { WeakeningKind, WeakenedAssertion } from './assertions.ts';
 
 /** How a test file changed in the PR. */
 export type TestFileChange = 'added' | 'modified' | 'deleted';
@@ -31,6 +34,17 @@ export interface TestSignals {
   readonly modified: readonly TestFileSignal[];
   readonly deleted: readonly TestFileSignal[];
   readonly newlySkipped: readonly NewSkip[];
+  /**
+   * Assertions removed, loosened or given new expected values, reported only for a PR
+   * that links an issue and changes no source files (see {@link analyzeTests}).
+   */
+  readonly assertionsWeakened: readonly WeakenedAssertion[];
+}
+
+/** Options for {@link analyzeTests}. */
+export interface AnalyzeTestsOptions {
+  /** True when the PR links an issue (closing or mentioning). Weakened assertions are looked for only then. */
+  readonly linksIssue?: boolean;
 }
 
 /** Longest quote kept in a {@link NewSkip}. */
@@ -213,6 +227,11 @@ function testChange(file: PrFile): TestFileChange | undefined {
   return wasTest ? 'deleted' : undefined;
 }
 
+/** True when the PR changes a file `classifyPath` calls source. */
+function changesSource(files: readonly PrFile[]): boolean {
+  return files.some((file) => file.status !== 'unchanged' && classifyPath(file.path) === 'source');
+}
+
 /**
  * Reports test files added, modified and deleted, and skip markers newly added to
  * test files (`.skip(`, `xit(`, `@pytest.mark.skip`, `t.Skip(`, `@Disabled`, ...).
@@ -220,13 +239,19 @@ function testChange(file: PrFile): TestFileChange | undefined {
  * location counts as a deleted test. Removed skips are never counted, and a skip
  * that only moved (also to another test file) or changed its reason is not new.
  * Files without a patch report no skips; comment lines are ignored.
+ *
+ * When `options.linksIssue` is set and no source file changed, it also reports
+ * assertions the test changes remove or weaken (`findWeakenedAssertions`): a PR that
+ * claims to fix an issue by editing only tests should not loosen what they check.
+ * A tests-only PR that only adds cases reports none.
  */
-export function analyzeTests(files: readonly PrFile[]): TestSignals {
+export function analyzeTests(files: readonly PrFile[], options: AnalyzeTestsOptions = {}): TestSignals {
   const added: TestFileSignal[] = [];
   const modified: TestFileSignal[] = [];
   const deleted: TestFileSignal[] = [];
   const addedSkips: SkipLine[] = [];
   const removedSkips: SkipLine[] = [];
+  const patches: TestPatch[] = [];
   const lists = { added, modified, deleted };
   for (const file of files) {
     const change = testChange(file);
@@ -235,8 +260,12 @@ export function analyzeTests(files: readonly PrFile[]): TestSignals {
     if (file.patch === undefined) continue;
     const lines = skipLines(file.path, file.patch);
     // A deleted file's removed skips still cancel the same skip moved elsewhere.
-    if (change !== 'deleted') addedSkips.push(...lines.added);
+    if (change !== 'deleted') {
+      addedSkips.push(...lines.added);
+      patches.push({ path: file.path, patch: file.patch });
+    }
     removedSkips.push(...lines.removed);
   }
-  return { added, modified, deleted, newlySkipped: netNewSkips(addedSkips, removedSkips) };
+  const weakened = options.linksIssue === true && !changesSource(files) ? findWeakenedAssertions(patches) : [];
+  return { added, modified, deleted, newlySkipped: netNewSkips(addedSkips, removedSkips), assertionsWeakened: weakened };
 }

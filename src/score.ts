@@ -1,6 +1,6 @@
 import type { ProvenanceReport } from './checks/provenance.ts';
 import type { ChurnFlag, DocsOnlySignal } from './checks/scope.ts';
-import type { TestSignals } from './checks/tests.ts';
+import type { TestSignals, WeakeningKind } from './checks/tests.ts';
 import { DEFAULT_POLICY, type CheckName, type Policy, type Priority } from './policy.ts';
 import type { CheckOutcome, CheckResult, Evidence, LinkedIssueRef } from './types.ts';
 
@@ -60,6 +60,23 @@ export function ciState(checks: readonly CheckOutcome[]): CiState {
   return checks.some((c) => c.conclusion === 'success') ? 'passing' : 'none';
 }
 
+const WEAKENING_NOTES: Readonly<Record<WeakeningKind, string>> = {
+  removed: 'Assertion removed with nothing in its place',
+  loosened: 'Assertion loosened to a weaker matcher',
+  'expectation-changed': 'Expected value changed with no source change',
+};
+
+/** The `tests.removed-or-skipped` message: deleted or skipped tests, weakened assertions, or neither. */
+function lostMessage(t: TestSignals): string {
+  const lost = t.deleted.length + t.newlySkipped.length;
+  const weakened = t.assertionsWeakened.length;
+  const parts = [
+    ...(lost > 0 ? [`Deletes or skips tests (${lost})`] : []),
+    ...(weakened > 0 ? [`${lost > 0 ? 'weakens' : 'Weakens'} ${weakened} assertion(s) while changing no source`] : []),
+  ];
+  return parts.length > 0 ? parts.join(' and ') : 'No tests deleted or skipped';
+}
+
 /**
  * Turns signals into `CheckResult`s whose points come from the policy weights.
  * Only checks enabled in `policy.checks` produce results. A linked issue earns its
@@ -91,13 +108,13 @@ export function signalChecks(signals: ScoreSignals, policy: Policy = DEFAULT_POL
     const changedEvidence = changed.map((f) => ({ note: `Test file ${f.change}`, file: f.path }));
     const changedMessage = changed.length > 0 ? `Adds or changes ${changed.length} test file(s)` : 'No test changes';
     add('tests.added', changed.length > 0, changed.length > 0 ? w.testsAdded : 0, changedMessage, changedEvidence);
-    const lost = t.deleted.length + t.newlySkipped.length;
+    const lost = t.deleted.length + t.newlySkipped.length + t.assertionsWeakened.length;
     const lostEvidence = [
       ...t.deleted.map((f) => ({ note: 'Test file deleted', file: f.path })),
       ...t.newlySkipped.map((s) => ({ note: `New skip marker ${s.marker}`, file: s.file, line: s.line, quote: s.quote })),
+      ...t.assertionsWeakened.map((a) => ({ note: WEAKENING_NOTES[a.kind], file: a.file, line: a.line, quote: a.quote })),
     ];
-    const lostMessage = lost > 0 ? `Deletes or skips tests (${lost})` : 'No tests deleted or skipped';
-    add('tests.removed-or-skipped', lost === 0, lost > 0 ? w.testsRemovedOrSkipped : 0, lostMessage, lostEvidence);
+    add('tests.removed-or-skipped', lost === 0, lost > 0 ? w.testsRemovedOrSkipped : 0, lostMessage(t), lostEvidence);
   }
   if (on.ci && signals.ci !== undefined) {
     const points = signals.ci === 'passing' ? w.ciPassing : signals.ci === 'failing' ? w.ciFailing : 0;
