@@ -79,14 +79,14 @@ describe('renderCard', () => {
   });
 
   it('notes a clamped score', () => {
-    assert.ok(renderCard(lowEvidenceCard).includes('| **score** | **0** | raw −5, kept within 0–100 |'));
+    assert.ok(renderCard(lowEvidenceCard).includes('| **score** | **0** | raw −15, kept within 0–100 |'));
     assert.ok(renderCard(reviewNowCard).includes('| **score** | **92** |  |'));
   });
 
   it('orders tips by the points they would add, rule tips last', () => {
     const card = renderCard(lowEvidenceCard);
     const tips = card.slice(card.indexOf('#### What would raise this score')).split('\n').filter((l) => l.startsWith('- '));
-    assert.match(tips[0] ?? '', /^- Restore the deleted or skipped tests.*\(up to \+20\)$/);
+    assert.match(tips[0] ?? '', /^- Restore the deleted or skipped tests.*\(up to \+30\)$/);
     assert.match(tips[1] ?? '', /^- Fix the failing CI checks.*\(up to \+20\)$/);
     assert.match(tips.at(-1) ?? '', /^- Follow the project rule: Source changed without tests\.$/);
   });

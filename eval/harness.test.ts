@@ -332,12 +332,26 @@ describe('dataset', () => {
 
   it('takes reg-weakens-assertions out of review-now and leaves the tests-only case alone (PR-025)', () => {
     const weakened = byId('reg-weakens-assertions');
-    assert.equal(triage(weakened).score, 65);
+    assert.equal(triage(weakened).score, 55);
     assert.notEqual(triage(weakened).priority, 'review-now');
-    // The 20 points come from the weakened-assertion signal through the existing weight.
+    // The lost points come from the weakened-assertion signal through the existing weight.
     const lenient = { ...DEFAULT_POLICY, weights: { ...DEFAULT_POLICY.weights, testsRemovedOrSkipped: 0 } };
     assert.equal(triage(weakened, lenient).score, 85);
     assert.equal(triage(byId('ft-tests-only')).priority, 'review-now');
+  });
+
+  it('takes qp-skips-test out of review-now with the re-tuned defaults and wrongs no newcomer (PR-027)', () => {
+    assert.ok(parsed.ok);
+    const skips = byId('qp-skips-test');
+    assert.deepEqual(triage(skips), { score: 60, priority: 'needs-info' });
+    const earlier = { ...DEFAULT_POLICY, weights: { ...DEFAULT_POLICY.weights, testsRemovedOrSkipped: -20 } };
+    assert.deepEqual(triage(skips, earlier), { score: 70, priority: 'review-now' });
+    const metrics = evaluate(predict(parsed.cases));
+    // ft-error-message-typo is the one first-time false positive no weight in scope fixes (PLAN, PR-027).
+    assert.deepEqual(metrics.firstTime.ids, ['ft-error-message-typo']);
+    const reviewNow = metrics.perClass.find((c) => c.priority === 'review-now');
+    assert.deepEqual([reviewNow?.truePositives, reviewNow?.falsePositives], [18, 1]);
+    assert.deepEqual(launchBar(metrics).criteria.map((c) => c.passed), [false, true]);
   });
 
   it('runs end to end offline', () => {

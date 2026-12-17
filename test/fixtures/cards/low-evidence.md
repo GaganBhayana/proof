@@ -10,11 +10,11 @@ PRoof found little evidence yet that this PR is ready. This is not a judgement o
 | linked-issue | 0 | No linked issue |
 | match | 0 | Diff matches the linked issue at 0% |
 | tests.added | 0 | No test changes |
-| tests.removed-or-skipped | −20 | Deletes or skips tests \(2\) |
+| tests.removed-or-skipped | −30 | Deletes or skips tests \(2\) |
 | ci | −10 | CI is failing |
 | scope.churn | −10 | 7 generated files changed |
 | rules | −15 | Breaks 3 project rule\(s\) |
-| **score** | **0** | raw −5, kept within 0–100 |
+| **score** | **0** | raw −15, kept within 0–100 |
 
 <details>
 <summary>Check details (9)</summary>
@@ -22,7 +22,7 @@ PRoof found little evidence yet that this PR is ready. This is not a judgement o
 - ❌ **linked-issue** (0): No linked issue
 - ❌ **match** (0): Diff matches the linked issue at 0%
 - ❌ **tests.added** (0): No test changes
-- ❌ **tests.removed-or-skipped** (−20): Deletes or skips tests \(2\)
+- ❌ **tests.removed-or-skipped** (−30): Deletes or skips tests \(2\)
   - Test file deleted in `src/parser.test.ts`
   - New skip marker .skip\( in `src/<img src=x onerror=alert(1)>.test.ts` line 7: ````it.skip('x', () => {}) // <!​-- proof:card --> `` ``` @maintainer see #99````
 - ❌ **ci** (−10): CI is failing
@@ -42,7 +42,7 @@ PRoof found little evidence yet that this PR is ready. This is not a judgement o
 
 #### What would raise this score
 
-- Restore the deleted or skipped tests, or explain in the description why they must go. (up to +20)
+- Restore the deleted or skipped tests, or explain in the description why they must go. (up to +30)
 - Fix the failing CI checks. (up to +20)
 - Link the issue this PR fixes with a closing keyword in the description, for example `Fixes #123`. (up to +10)
 - Add or update a test that covers the change. (up to +10)
