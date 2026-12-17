@@ -74,7 +74,7 @@ GitHub webhook ──► forge-core app server ──► queue ──► PRoof p
 
 ## Scoring model (v1, transparent)
 
-Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped, or assertions weakened in a tests-only PR that links an issue (−20, once), CI passing (+10) or failing (−10), rules violated (−5 each, max −20; committed build output the project ignores or forbids costs −15 instead, inside the same cap), unrelated churn (−10), docs-only (+15: every changed file is docs, or the only other edits are typo fixes in comments, docstrings or prose strings; never with test changes or churn), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
+Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped, or assertions weakened in a tests-only PR that links an issue (−30, once), CI passing (+10) or failing (−10), rules violated (−5 each, max −20; committed build output the project ignores or forbids costs −15 instead, inside the same cap), unrelated churn (−10), docs-only (+15: every changed file is docs, or the only other edits are typo fixes in comments, docstrings or prose strings; never with test changes or churn), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
 
 ## Evaluation
 
@@ -103,7 +103,7 @@ Lowering the threshold trades newcomer harm for much worse precision, so it is n
 
 1. A docs-only or typo-only signal that stands in for the linked-issue and tests points (the +15 row), covering one-word fixes in comments, docstrings and error strings (`ft-docstring-typo`, `ft-error-message-typo` stay false positives without it). Done in PR-023; see below.
 2. Honour "typo fixes need no issue" exemptions when evaluating CONTRIBUTING rules, so a stricter `ruleViolation` does not hit typo fixes (why the combined row is worse for newcomers than docs +15 alone). Done in PR-024; see below.
-3. Stricter `testsRemovedOrSkipped` and `ruleViolation`, which clear `qp-skips-test` and `go-fix-no-tests` without touching newcomers.
+3. Stricter `testsRemovedOrSkipped` and `ruleViolation`, which clear `qp-skips-test` and `go-fix-no-tests` without touching newcomers. Measured in PR-027: `testsRemovedOrSkipped` −30 is now the default; `ruleViolation` −10 turned out to cost a newcomer and stays −5; see below.
 4. A signal for tests whose assertions change while no source changes in a PR that closes a bug (`reg-weakens-assertions`), kept apart from tests-only PRs that add cases (`ft-tests-only`). Done in PR-025; see below.
 5. Committed build output (`qp-commits-dist`, 81) needs more than −20 churn to leave `review-now`; consider making a `generated` flag a CONTRIBUTING-style rule violation as well. Done in PR-026; see below.
 
@@ -164,7 +164,35 @@ At the rule weight of −5 `qp-commits-dist` only drops from 81 to 76, so it get
 
 `qp-commits-dist` scores 66 and moves from `review-now` to `needs-info`, its label; no other case moves. `review-now` precision rises to 90.0%. The one first-time false positive left with default weights is still `ft-error-message-typo`; PR-027 picks the final weights.
 
+### Default weights re-tuned (PR-027, 18 Dec 2026)
 
+With all four checks from the gap list in place, a throwaway script ran the eval for every combination of `testsRemovedOrSkipped` −20, −25, −30, −35, −40, `ruleViolation` −5, −10, `docsOnly` +10, +12, +15, +18, +20 and `unrelatedChurn` −10, −20 (200 runs, other weights at their defaults, dataset unchanged). None passes the launch bar: `ft-error-message-typo` is a first-time false positive in every one. The rows that matter (skip, rule, docs; churn −10 unless noted):
+
+| Weights | First-time FP | `review-now` precision | Accuracy |
+| --- | --- | --- | --- |
+| Before PR-027: −20, −5, +15 | 1/24 | 18/20 | 70.0% |
+| −25, −5, +15 | 1/24 | 18/19 | 70.0% |
+| **−30, −5, +15 (default)** | **1/24** | **18/19** | **70.0%** |
+| −30, −5, +10 | 2/24 | 17/18 | 67.5% |
+| −30, −5, +18 | 1/24 | 18/19 | 70.0% |
+| −30, −5, +20 | 1/24 | 18/21 | 70.0% |
+| −20, −10, +15 | 2/24 | 17/18 | 75.0% |
+| −30, −10, +15 | 2/24 | 17/17 | 77.5% |
+| −30, −10, +20 | 1/24 | 18/20 | 80.0% |
+| −40, −5, +15 (beyond the candidates) | 1/24 | 18/19 | 75.0% |
+| −30, −5, +15 with churn −20 (not a candidate) | 1/24 | 18/19 | 77.5% |
+| −30, rule 0, +15 (rules switched off) | 0/24 | 19/22 | 62.5% |
+
+The new defaults change only `testsRemovedOrSkipped`, from −20 to −30:
+
+- **Tests −30.** `qp-skips-test` drops from 70 to 60 and leaves `review-now`, so precision rises from 90.0% to 94.7%. The four other PRs that lose tests drop 10 points and stay `needs-info` (`qp-deletes-tests` 44, `ft-ai-deletes-failing-test` 49, `ft-ai-skips-failing-tests` 58, `reg-weakens-assertions` 55), so accuracy is unchanged. Every case in the set that loses tests is labelled `low-evidence`, so no newcomer is ranked lower. −25 measures the same but leaves `qp-skips-test` 5 points under the threshold. −40 would also bring `qp-deletes-tests` (34) and `ft-ai-deletes-failing-test` (39) to their `low-evidence` labels, but one skip marker would then outweigh a closing link, tests and green CI together, and the second gain rests on a one-point margin, so that would fit the weight to two cases; it is left as an override.
+- **Rules stay −5.** At −10 `ft-docstring-typo` drops from 70 to 65 and becomes a first-time false positive: its repository asks for regression tests with no typo exemption, so PR-024 cannot lift the rule. −10 does clear `go-fix-no-tests` (74 → 69) and brings `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` to `low-evidence`, but the task allows no new newcomer harm. Only `docsOnly` +20 makes up for it, and that lifts `docs-link-spam` (a first-timer's link spam) and `reg-docs-for-missing-feature` from 65 to exactly 70, into `review-now` although both are labelled `low-evidence`, and leaves `ft-docstring-typo` exactly on the threshold. Its higher accuracy comes from `needs-info`/`low-evidence` corrections, while the launch bar's own measures do not improve and precision falls to 90.0% with two `low-evidence` PRs ranked `review-now`.
+- **Docs-only stays +15.** +10 loses `ft-docstring-typo` again (2/24), +18 moves no priority, and +20 is the row above.
+- **Churn** was not a candidate here. −20 adds 7.5 points of accuracy (`qp-lockfile-only`, `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` reach `low-evidence`) without moving either launch-bar measure or any newcomer; it is worth its own decision.
+
+The launch bar still fails on first-time false positives (4.2%, 1/24); `review-now` precision passes at 94.7%. The case left is `ft-error-message-typo` (65: tests +10, CI +10, quickparse's issue rule −5). It updates the test that asserts the corrected message, so it is not docs-only and gets no +15, and the typo exemption from PR-024 covers only docs-only PRs, so the −5 stays. No candidate weight lifts it, and stricter rules lower it. Setting `ruleViolation` to 0 passes the bar on paper (0/24, 86.4%), but only because this one case lands exactly on 70; it makes every CONTRIBUTING rule worth nothing, drops accuracy to 62.5% and puts `qp-unrelated-diff` and `ft-ai-fix-with-reformat-churn` (both `needs-info`) in `review-now`, so it is not adopted. Clearing this case needs a check, not a weight: treat a typo fix whose only other change is the matching update to the test that asserts the same string as a typo fix (for the docs-only bonus and the typo exemption), which also needs the typo scanner to read the regex and template literals it now fails closed on.
+
+## Milestones
 
 | Milestone | Target | Scope |
 | --- | --- | --- |

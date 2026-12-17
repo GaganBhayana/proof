@@ -226,7 +226,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for an ignored `dist/` committed, generated files that are not ignored (churn only), a negated ignore pattern (`!dist/keep.js`), a missing `.gitignore` and `qp-commits-dist` leaving `review-now` in the eval report.
 
 ### PR-027 Re-tune default weights against the launch bar
-- Status: todo
+- Status: review
 - Size: S
 - Depends on: PR-023, PR-024, PR-025, PR-026
 - Goal: with the new checks in place, try the stricter `testsRemovedOrSkipped` (−30) and `ruleViolation` (−10) from item 3 of PLAN's launch-bar gap and any `docsOnly` value between +10 and +20, pick the defaults that meet the launch bar (or come closest without raising first-time false positives), and record the before/after table and the choice in `docs/PLAN.md`. Weights stay in the one policy file and remain overridable.
