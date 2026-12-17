@@ -359,6 +359,31 @@ describe('no-build-output', () => {
     }
   });
 
+  it('ignores sentences that ask to commit build output in negated wording', () => {
+    for (const sentence of [
+      "Don't forget to commit the generated files after running make generate.",
+      'Do not forget to commit the build output in dist/.',
+      'Never forget to include the compiled files in your PR.',
+      "Don't hesitate to push the dist/ changes with your fix.",
+      'Do not fail to check in generated code.',
+      'Never skip committing the build artifacts.',
+    ]) {
+      assert.equal(build(sentence), undefined, sentence);
+    }
+  });
+
+  it('needs the forbidding wording and the build output in the same instruction', () => {
+    for (const sentence of [
+      'Do not commit secrets, and always commit the generated files.',
+      'Never push directly to main, and remember that build artifacts are published by CI.',
+      "Don't commit node_modules and always include the dist/ changes.",
+    ]) {
+      assert.equal(build(sentence), undefined, sentence);
+    }
+    assert.deepEqual(build('Keep commits small, and do not commit the dist/ folder.')?.dirs, ['dist']);
+    assert.equal(build('Do not commit secrets, and do not commit generated files.')?.dirs, undefined);
+  });
+
   it('records the directories a sentence names, or none for build output in general', () => {
     assert.deepEqual(build('Please do not commit the dist/ or build/ folders.')?.dirs, ['dist', 'build']);
     assert.deepEqual(build("Don't commit the build directory.")?.dirs, ['build']);

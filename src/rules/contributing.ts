@@ -123,16 +123,29 @@ const BUILD_OUTPUT_GENERAL =
   /\b(?:build (?:output|outputs|artifacts?|artefacts?|files|products|results?)|(?:generated|compiled|built|bundled|minified|transpiled) (?:files?|code|output|assets|bundles?|javascript|js|css))\b/i;
 /** A build directory named as a path (`dist/`) or as "the dist folder". */
 const BUILD_DIR = /(?:^|[\s("'“‘])\/?(dist|build|out|lib|bundle|generated|__generated__)\/|\bthe (dist|build|out|lib|bundle|generated) (?:folder|directory|dir)\b/gi;
+/** Words that turn "don't … commit" into a request to commit ("don't forget to commit", "never hesitate to include"). */
+const REVERSING = String.raw`(?:forget(?:ting)?|hesitate|fail(?:ing)?|neglect(?:ing)?|omit(?:ting)?|skip(?:ping)?|miss(?:ing)?)`;
+/**
+ * Splits a clause where a new instruction starts (", and", ", then", "and always"), so the wording
+ * that forbids committing must name build output in the same part: "do not commit secrets, and
+ * always commit the generated files" states no build-output rule.
+ */
+const BUILD_PART_BREAK = /,\s*(?:and|then|so|or|while)\b|\b(?:and|then)\s+(?:always|please|remember|make sure|be sure|do)\b/i;
 /** Wording that forbids adding something to the repository, before or after what it names. */
 const DONT_COMMIT = new RegExp(
   [
-    String.raw`\b(?:do not|don['’]t|never|must not|mustn['’]t|should not|shouldn['’]t|avoid|refrain from)\s+(?:[\w'’]+\s+){0,2}?(?:commit|committing|check(?:ing)? in|push|pushing|includ(?:e|ing))\b`,
+    String.raw`\b(?:do not|don['’]t|never|must not|mustn['’]t|should not|shouldn['’]t|avoid|refrain from)\s+(?:(?!${REVERSING}\b)[\w'’]+\s+){0,2}?(?:commit|committing|check(?:ing)? in|push|pushing|includ(?:e|ing))\b`,
     String.raw`\b(?:is|are|be)\s+(?:not|never)\s+(?:to be\s+)?(?:committed|checked in|tracked)\b`,
     String.raw`\b(?:must|should|shall|will|can)\s*(?:not|never|n['’]t)\s+be\s+(?:committed|checked in|tracked)\b`,
     String.raw`\b(?:shouldn['’]t|mustn['’]t|won['’]t|can['’]t)\s+be\s+(?:committed|checked in|tracked)\b`,
   ].join('|'),
   'i',
 );
+
+/** The parts of a clause that forbid committing build output, in general or by directory. */
+function buildParts(clause: string): string[] {
+  return clause.split(BUILD_PART_BREAK).filter((p) => DONT_COMMIT.test(p) && (BUILD_OUTPUT_GENERAL.test(p) || buildDirs(p).length > 0));
+}
 
 /** The build directories a sentence names, lowercased and without duplicates. */
 function buildDirs(sentence: string): string[] {
@@ -228,7 +241,7 @@ const MATCHERS: Readonly<Record<RuleKind, (sentence: string, implied: boolean) =
   'dco-signoff': (s) => DCO.test(s),
   'changelog-entry': (s, implied) =>
     (CHANGELOG.test(s) || CHANGES_FILE.test(s)) && (implied || REQUIREMENT.test(s) || CHANGELOG_ACTION.test(s)),
-  'no-build-output': (s) => DONT_COMMIT.test(s) && (BUILD_OUTPUT_GENERAL.test(s) || buildDirs(s).length > 0),
+  'no-build-output': (s) => buildParts(s).length > 0,
   'single-topic': (s) => SINGLE_TOPIC.test(s),
 };
 
@@ -270,7 +283,7 @@ export function extractContributingRules(sources: RuleSources): ContributingRule
  * build output in general, else the build directories the sentences name in the clauses that forbid it.
  */
 function scopeOf(stating: readonly Sentence[]): { dirs?: string[] } {
-  const clauses = stating.flatMap((s) => s.text.split(CLAUSE_BREAK).filter((c) => !NEGATION.test(c) && MATCHERS['no-build-output'](c, false)));
+  const clauses = stating.flatMap((s) => s.text.split(CLAUSE_BREAK).filter((c) => !NEGATION.test(c)).flatMap(buildParts));
   if (clauses.some((c) => BUILD_OUTPUT_GENERAL.test(c))) return {};
   const dirs = [...new Set(clauses.flatMap(buildDirs))];
   return dirs.length > 0 ? { dirs } : {};
