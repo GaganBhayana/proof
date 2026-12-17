@@ -18,6 +18,8 @@ export interface EvalCase {
   readonly issues: readonly IssueSnapshot[];
   readonly contributing?: SourceDoc;
   readonly prTemplate?: SourceDoc;
+  /** The root `.gitignore` at the base commit. */
+  readonly gitignore?: SourceDoc;
 }
 
 /** What PRoof decided for one case. */
@@ -151,7 +153,7 @@ function caseProblems(value: unknown): string[] {
   if (!PRIORITIES.includes(value['expected'] as Priority)) problems.push(`expected must be one of ${PRIORITIES.join(', ')}`);
   problems.push(...prProblems(value['pr']));
   problems.push(...entryProblems(value['issues'], 'issues', issueProblems));
-  for (const key of ['contributing', 'prTemplate']) if (key in value && !isDoc(value[key])) problems.push(`${key} needs path and text`);
+  for (const key of ['contributing', 'prTemplate', 'gitignore']) if (key in value && !isDoc(value[key])) problems.push(`${key} needs path and text`);
   return problems;
 }
 
@@ -195,6 +197,7 @@ export function triage(c: EvalCase, policy: Policy = DEFAULT_POLICY): { readonly
   const ruleSources: RuleSources = {
     ...(c.contributing ? { contributing: c.contributing } : {}),
     ...(c.prTemplate ? { prTemplate: c.prTemplate } : {}),
+    ...(c.gitignore ? { gitignore: c.gitignore } : {}),
   };
   const { score, priority } = triagePr({ pr: { ...c.pr, linkedIssues }, issues: c.issues, ruleSources }, policy).score;
   return { score, priority };

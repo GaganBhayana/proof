@@ -307,6 +307,15 @@ describe('dataset', () => {
     for (const id of ['docs-link-spam', 'reg-docs-for-missing-feature']) assert.notEqual(triage(byId(id)).priority, 'review-now', id);
   });
 
+  it('takes qp-commits-dist out of review-now through the ignored dist/ it commits (PR-026)', () => {
+    const c = byId('qp-commits-dist');
+    const { gitignore, ...noIgnore } = c;
+    assert.ok(gitignore?.text.split('\n').includes('dist/'));
+    assert.equal(triage(noIgnore).priority, 'review-now');
+    assert.equal(triage(c).priority, 'needs-info');
+    assert.equal(triage(c).score, triage(noIgnore).score + DEFAULT_POLICY.weights.buildOutput);
+  });
+
   it('no longer takes 5 points from typo fixes that CONTRIBUTING lets skip the issue (PR-024)', () => {
     for (const id of ['qp-first-timer-typo', 'ft-readme-typo-no-issue']) {
       const c = byId(id);
