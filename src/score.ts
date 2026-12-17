@@ -1,6 +1,7 @@
 import type { ProvenanceReport } from './checks/provenance.ts';
 import type { ChurnFlag, DocsOnlySignal } from './checks/scope.ts';
 import type { TestSignals, WeakeningKind } from './checks/tests.ts';
+import { BUILD_OUTPUT_ID } from './rules/build-output.ts';
 import { DEFAULT_POLICY, type CheckName, type Policy, type Priority } from './policy.ts';
 import type { CheckOutcome, CheckResult, Evidence, LinkedIssueRef } from './types.ts';
 
@@ -22,7 +23,7 @@ export interface ScoreSignals {
   readonly ci?: CiState;
   /** True when the repro fails on the base commit and passes on the head commit. */
   readonly reproVerified?: boolean;
-  /** Results of `evaluateRules`. Their points are replaced by `weights.ruleViolation`. */
+  /** Results of `evaluateRules`. Their points are replaced by `weights.ruleViolation` (`weights.buildOutput` for committed build output). */
   readonly rules?: readonly CheckResult[];
   /** Agents named in commit trailers. Informational: never scored. */
   readonly provenance?: ProvenanceReport;
@@ -134,7 +135,7 @@ export function signalChecks(signals: ScoreSignals, policy: Policy = DEFAULT_POL
     add('reproduce', verified, verified ? w.reproVerified : 0, verified ? 'Repro fails before the change and passes after' : 'Repro not verified');
   }
   if (on.rules && signals.rules) {
-    for (const rule of signals.rules) out.push({ ...rule, points: rule.passed ? 0 : w.ruleViolation });
+    for (const rule of signals.rules) out.push({ ...rule, points: rule.passed ? 0 : rule.id === BUILD_OUTPUT_ID ? w.buildOutput : w.ruleViolation });
   }
   if (on.provenance && signals.provenance) {
     const check = provenanceCheck(signals.provenance);

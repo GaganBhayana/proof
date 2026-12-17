@@ -24,6 +24,11 @@ export interface Weights {
   readonly ciFailing: number;
   /** Per broken project rule. */
   readonly ruleViolation: number;
+  /**
+   * A broken `no-build-output` rule: generated files the project ignores or forbids are committed.
+   * Replaces `ruleViolation` for that rule, and counts towards `rulesTotalMin` like any rule.
+   */
+  readonly buildOutput: number;
   /** Floor for the total of all rule violations. */
   readonly rulesTotalMin: number;
   readonly unrelatedChurn: number;
@@ -78,7 +83,7 @@ export const MAX_WEIGHT = 100;
 /** Most entries accepted in `external.ignoreUsers`. */
 export const MAX_IGNORED_USERS = 200;
 /** Weights that lower the score, so must be 0 or below. Every other weight is a bonus (0 or above). */
-export const PENALTY_WEIGHTS: readonly (keyof Weights)[] = ['testsRemovedOrSkipped', 'ciFailing', 'ruleViolation', 'rulesTotalMin', 'unrelatedChurn'];
+export const PENALTY_WEIGHTS: readonly (keyof Weights)[] = ['testsRemovedOrSkipped', 'ciFailing', 'ruleViolation', 'buildOutput', 'rulesTotalMin', 'unrelatedChurn'];
 
 const ASSOCIATIONS: readonly AuthorAssociation[] = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE'];
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;
@@ -96,6 +101,7 @@ export const DEFAULT_POLICY: Policy = deepFreeze({
     ciPassing: 10,
     ciFailing: -10,
     ruleViolation: -5,
+    buildOutput: -15,
     rulesTotalMin: -20,
     unrelatedChurn: -10,
     reproVerified: 20,

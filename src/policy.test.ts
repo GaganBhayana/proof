@@ -123,9 +123,10 @@ test('invalid values are reported with paths and readable messages', () => {
 });
 
 test('weights keep their sign: bonuses 0 or above, penalties 0 or below', () => {
-  const errors = errorsOf({ weights: { testsRemovedOrSkipped: 20, issueMatch: -15, rulesTotalMin: 5, ciFailing: -101, docsOnly: -15 } });
+  const errors = errorsOf({ weights: { testsRemovedOrSkipped: 20, issueMatch: -15, rulesTotalMin: 5, ciFailing: -101, docsOnly: -15, buildOutput: 15 } });
   const byPath = new Map(errors.map((e) => [e.path, e.message]));
-  assert.deepEqual([...byPath.keys()], ['weights.issueMatch', 'weights.testsRemovedOrSkipped', 'weights.ciFailing', 'weights.rulesTotalMin', 'weights.docsOnly']);
+  assert.deepEqual([...byPath.keys()], ['weights.issueMatch', 'weights.testsRemovedOrSkipped', 'weights.ciFailing', 'weights.buildOutput', 'weights.rulesTotalMin', 'weights.docsOnly']);
+  assert.equal(byPath.get('weights.buildOutput'), 'must be a number from -100 to 0 (a penalty), got 15');
   assert.equal(byPath.get('weights.docsOnly'), 'must be a number from 0 to 100 (a bonus), got -15');
   assert.equal(byPath.get('weights.testsRemovedOrSkipped'), 'must be a number from -100 to 0 (a penalty), got 20');
   assert.equal(byPath.get('weights.issueMatch'), 'must be a number from 0 to 100 (a bonus), got -15');

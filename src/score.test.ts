@@ -180,6 +180,16 @@ describe('signalChecks', () => {
     assert.deepEqual([byId.get('linked-issue'), byId.get('match'), byId.get('ci'), byId.get('rules.changelog-entry')], [25, 0, 0, -1]);
   });
 
+  it('scores committed build output with weights.buildOutput, inside the capped rules line', () => {
+    const rules = [brokenRule('no-build-output'), brokenRule('issue-required')];
+    const checks = signalChecks({ rules });
+    assert.deepEqual(checks.map((c) => c.points), [DEFAULT_POLICY.weights.buildOutput, DEFAULT_POLICY.weights.ruleViolation]);
+    assert.equal(DEFAULT_POLICY.weights.buildOutput, -15);
+    assert.deepEqual(scoreChecks(checks).breakdown, [{ id: 'rules', points: -20, message: 'Breaks 2 project rule(s)' }]);
+    assert.equal(signalChecks({ rules: [brokenRule('no-build-output')] }, policy({ weights: { buildOutput: -5 } }))[0]?.points, -5);
+    assert.equal(signalChecks({ rules: [check('rules.no-build-output', 0, true)] })[0]?.points, 0);
+  });
+
   it('clamps an out-of-range match and leaves out signals that were not gathered', () => {
     assert.equal(signalChecks({ issueMatch: 3 })[0]?.points, DEFAULT_POLICY.weights.issueMatch);
     assert.equal(signalChecks({ issueMatch: Number.NaN })[0]?.points, 0);

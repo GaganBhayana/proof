@@ -1,7 +1,8 @@
 import type { CheckResult, Evidence, PrSnapshot } from '../types.ts';
 import { analyzeScope, classifyPath, type DocsOnlySignal } from '../checks/scope.ts';
 import { analyzeTests } from '../checks/tests.ts';
-import type { ContributingRule, ExemptionKind, RuleKind, TemplateSectionRule, TextRule } from './contributing.ts';
+import { checkBuildOutput } from './build-output.ts';
+import type { ContributingRule, ExemptionKind, IgnoreFileRule, RuleKind, TemplateSectionRule, TextRule } from './contributing.ts';
 
 /** Points a broken rule removes from the score. The scorer caps the total for all rules. */
 export const RULE_VIOLATION_POINTS = -5;
@@ -18,7 +19,9 @@ export const TEMPLATE_SECTIONS_ID = 'rules.template-sections';
 /**
  * Checks the project's rules against a PR and returns one `CheckResult` per rule kind,
  * with id `rules.<kind>`: a linked issue is present, tests changed, every commit has a
- * `Signed-off-by:` trailer, a changelog file is touched. All `template-section` rules are
+ * `Signed-off-by:` trailer, a changelog file is touched, no build output the project ignores or
+ * forbids is committed (`rules.no-build-output`, from CONTRIBUTING or the root `.gitignore`; see
+ * `checkBuildOutput`). All `template-section` rules are
  * folded into one {@link TEMPLATE_SECTIONS_ID} result, so a long template cannot cost more
  * than one rule. `single-topic` returns no result: it cannot be checked from the PR alone.
  *
@@ -38,15 +41,20 @@ export function evaluateRules(rules: readonly ContributingRule[], pr: PrSnapshot
   const results: CheckResult[] = [];
   const seen = new Set<RuleKind>();
   const sections: TemplateSectionRule[] = [];
+  const ignore = rules.find((rule): rule is IgnoreFileRule => rule.kind === 'ignore-file');
   for (const rule of rules) {
     if (rule.kind === 'template-section') {
       sections.push(rule);
       continue;
     }
-    if (seen.has(rule.kind)) continue;
+    if (rule.kind === 'ignore-file' || seen.has(rule.kind)) continue;
     seen.add(rule.kind);
-    const result = evaluateTextRule(rule, pr);
+    const result = rule.kind === 'no-build-output' ? checkBuildOutput(pr.files, rule, ignore) : evaluateTextRule(rule, pr);
     if (result) results.push(result.passed || rule.exempt === undefined ? result : exempted(rule, result, scope));
+  }
+  if (!seen.has('no-build-output')) {
+    const result = checkBuildOutput(pr.files, undefined, ignore);
+    if (result) results.push(result);
   }
   if (sections.length > 0) results.push(checkTemplateSections(sections, pr.body));
   return results;
@@ -90,6 +98,8 @@ function evaluateTextRule(rule: TextRule, pr: PrSnapshot): CheckResult | undefin
       return checkSignedOff(rule, pr);
     case 'changelog-entry':
       return checkChangelog(rule, pr);
+    case 'no-build-output':
+      return checkBuildOutput(pr.files, rule);
     case 'single-topic':
       return undefined;
   }
