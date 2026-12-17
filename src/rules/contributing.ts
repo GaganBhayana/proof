@@ -1,7 +1,8 @@
 import type { Evidence } from '../types.ts';
+import { parseGitignore, type IgnorePattern } from './gitignore.ts';
 
 /** A rule kind PRoof can check against a PR. */
-export type RuleKind = 'issue-required' | 'tests-required' | 'dco-signoff' | 'changelog-entry' | 'single-topic';
+export type RuleKind = 'issue-required' | 'tests-required' | 'dco-signoff' | 'changelog-entry' | 'no-build-output' | 'single-topic';
 
 /** Kinds of PR a project may exempt from a rule: documentation-only changes and typo fixes. */
 export type ExemptionKind = 'docs' | 'typo';
@@ -18,6 +19,11 @@ export interface TextRule {
   readonly exempt?: readonly ExemptionKind[];
   /** The sentence stating each exemption, in the order of `exempt`. */
   readonly exemptEvidence?: readonly Evidence[];
+  /**
+   * `no-build-output` only: the directory names the rule is limited to ("do not commit `dist/`").
+   * Absent when a sentence names build output in general ("never commit generated files").
+   */
+  readonly dirs?: readonly string[];
 }
 
 /** A section of the PR template that the author is expected to fill in. */
@@ -30,8 +36,17 @@ export interface TemplateSectionRule {
   readonly evidence: readonly Evidence[];
 }
 
+/** The repository's root `.gitignore`, read at the base commit, as patterns. */
+export interface IgnoreFileRule {
+  readonly kind: 'ignore-file';
+  readonly path: string;
+  readonly patterns: readonly IgnorePattern[];
+  /** Names the file; the patterns themselves are quoted only when one matches a committed file. */
+  readonly evidence: readonly Evidence[];
+}
+
 /** Any rule returned by {@link extractContributingRules}. */
-export type ContributingRule = TextRule | TemplateSectionRule;
+export type ContributingRule = TextRule | TemplateSectionRule | IgnoreFileRule;
 
 /** A Markdown file and its repository path. */
 export interface SourceDoc {
@@ -39,10 +54,12 @@ export interface SourceDoc {
   readonly text: string;
 }
 
-/** The files to read rules from. Either may be missing. */
+/** The files to read rules from. Any may be missing. */
 export interface RuleSources {
   readonly contributing?: SourceDoc;
   readonly prTemplate?: SourceDoc;
+  /** The root `.gitignore`, which says what build output the project does not track. */
+  readonly gitignore?: SourceDoc;
 }
 
 /** Most evidence entries kept per rule. */
@@ -55,7 +72,7 @@ export const MAX_SOURCE_LENGTH = 200_000;
 export const MAX_SENTENCE_LENGTH = 1_000;
 
 /** Every text rule kind, in the order rules are returned. */
-export const RULE_KINDS: readonly RuleKind[] = ['issue-required', 'tests-required', 'dco-signoff', 'changelog-entry', 'single-topic'];
+export const RULE_KINDS: readonly RuleKind[] = ['issue-required', 'tests-required', 'dco-signoff', 'changelog-entry', 'no-build-output', 'single-topic'];
 
 const REQUIREMENT =
   /\b(?:must|required?|requires|need(?:s)? to|should|please|always|make sure|ensure|every|each|only (?:accept|merge|review)|mandatory|expected to)\b/i;
@@ -101,6 +118,41 @@ const CHANGELOG = /\b(?:change ?log|release notes?|changesets?|news (?:entry|fra
 /** `CHANGES.md` and friends; case-sensitive so the word "changes" does not count. */
 const CHANGES_FILE = /\bCHANGES(?:\.md|\.rst|\.txt)?\b/;
 const CHANGELOG_ACTION = /\b(?:add|update|run|include|create|write|commit)\b/i;
+/** Build output named in general: "build artifacts", "generated files", "compiled code". */
+const BUILD_OUTPUT_GENERAL =
+  /\b(?:build (?:output|outputs|artifacts?|artefacts?|files|products|results?)|(?:generated|compiled|built|bundled|minified|transpiled) (?:files?|code|output|assets|bundles?|javascript|js|css))\b/i;
+/** A build directory named as a path (`dist/`) or as "the dist folder". */
+const BUILD_DIR = /(?:^|[\s("'“‘])\/?(dist|build|out|lib|bundle|generated|__generated__)\/|\bthe (dist|build|out|lib|bundle|generated) (?:folder|directory|dir)\b/gi;
+/** Words that turn "don't … commit" into a request to commit ("don't forget to commit", "never hesitate to include"). */
+const REVERSING = String.raw`(?:forget(?:ting)?|hesitate|fail(?:ing)?|neglect(?:ing)?|omit(?:ting)?|skip(?:ping)?|miss(?:ing)?)`;
+/**
+ * Splits a clause where a new instruction starts (", and", ", then", "and always"), so the wording
+ * that forbids committing must name build output in the same part: "do not commit secrets, and
+ * always commit the generated files" states no build-output rule.
+ */
+const BUILD_PART_BREAK = /,\s*(?:and|then|so|or|while)\b|\b(?:and|then)\s+(?:always|please|remember|make sure|be sure|do)\b/i;
+/** Wording that forbids adding something to the repository, before or after what it names. */
+const DONT_COMMIT = new RegExp(
+  [
+    String.raw`\b(?:do not|don['’]t|never|must not|mustn['’]t|should not|shouldn['’]t|avoid|refrain from)\s+(?:(?!${REVERSING}\b)[\w'’]+\s+){0,2}?(?:commit|committing|check(?:ing)? in|push|pushing|includ(?:e|ing))\b`,
+    String.raw`\b(?:is|are|be)\s+(?:not|never)\s+(?:to be\s+)?(?:committed|checked in|tracked)\b`,
+    String.raw`\b(?:must|should|shall|will|can)\s*(?:not|never|n['’]t)\s+be\s+(?:committed|checked in|tracked)\b`,
+    String.raw`\b(?:shouldn['’]t|mustn['’]t|won['’]t|can['’]t)\s+be\s+(?:committed|checked in|tracked)\b`,
+  ].join('|'),
+  'i',
+);
+
+/** The parts of a clause that forbid committing build output, in general or by directory. */
+function buildParts(clause: string): string[] {
+  return clause.split(BUILD_PART_BREAK).filter((p) => DONT_COMMIT.test(p) && (BUILD_OUTPUT_GENERAL.test(p) || buildDirs(p).length > 0));
+}
+
+/** The build directories a sentence names, lowercased and without duplicates. */
+function buildDirs(sentence: string): string[] {
+  const dirs = [...sentence.matchAll(BUILD_DIR)].map((m) => (m[1] ?? m[2] ?? '').toLowerCase());
+  return [...new Set(dirs.filter((d) => d !== ''))];
+}
+
 const SINGLE_TOPIC = new RegExp(
   [
     String.raw`\bone (?:thing|change|topic|feature|fix|concern|issue|logical change) (?:per|in each|at a time)\b`,
@@ -189,13 +241,16 @@ const MATCHERS: Readonly<Record<RuleKind, (sentence: string, implied: boolean) =
   'dco-signoff': (s) => DCO.test(s),
   'changelog-entry': (s, implied) =>
     (CHANGELOG.test(s) || CHANGES_FILE.test(s)) && (implied || REQUIREMENT.test(s) || CHANGELOG_ACTION.test(s)),
+  'no-build-output': (s) => buildParts(s).length > 0,
   'single-topic': (s) => SINGLE_TOPIC.test(s),
 };
 
 /**
  * Reads CONTRIBUTING.md and the PR template and returns the rules PRoof can check:
- * issue required, tests required, DCO sign-off, changelog entry, one topic per PR,
- * and one `template-section` rule per template heading (headings marked optional are skipped).
+ * issue required, tests required, DCO sign-off, changelog entry, no committed build output
+ * ("do not commit `dist/`", "never commit generated files"), one topic per PR, and one
+ * `template-section` rule per template heading (headings marked optional are skipped).
+ * A root `.gitignore` with at least one usable pattern adds an `ignore-file` rule last.
  * Detection is by pattern, clause by clause (clauses split at `;`, "but", "however" and
  * "except"); negated clauses ("tests are not required") do not count, and evidence quotes the
  * whole sentence. Code blocks and, in CONTRIBUTING.md, HTML comments are ignored. In the PR
@@ -211,10 +266,27 @@ export function extractContributingRules(sources: RuleSources): ContributingRule
   for (const kind of RULE_KINDS) {
     const stating = sentences.filter((s) => states(kind, s));
     const evidence = stating.slice(0, MAX_EVIDENCE).map((s) => toEvidence(s, `states the ${kind} rule`));
-    if (evidence.length > 0) rules.push({ kind, evidence, ...exemptions(kind, stating, sentences) });
+    if (evidence.length > 0) rules.push({ kind, evidence, ...exemptions(kind, stating, sentences), ...(kind === 'no-build-output' ? scopeOf(stating) : {}) });
   }
   if (sources.prTemplate) rules.push(...templateSections(sources.prTemplate));
+  if (sources.gitignore) {
+    const patterns = parseGitignore(sources.gitignore.text.slice(0, MAX_SOURCE_LENGTH));
+    const { path } = sources.gitignore;
+    const evidence = [{ note: `${path} lists ${patterns.length} ignore pattern${patterns.length === 1 ? '' : 's'}`, file: path }];
+    if (patterns.length > 0) rules.push({ kind: 'ignore-file', path, patterns, evidence });
+  }
   return rules;
+}
+
+/**
+ * The directories a `no-build-output` rule covers: none (all build output) when any sentence names
+ * build output in general, else the build directories the sentences name in the clauses that forbid it.
+ */
+function scopeOf(stating: readonly Sentence[]): { dirs?: string[] } {
+  const clauses = stating.flatMap((s) => s.text.split(CLAUSE_BREAK).filter((c) => !NEGATION.test(c)).flatMap(buildParts));
+  if (clauses.some((c) => BUILD_OUTPUT_GENERAL.test(c))) return {};
+  const dirs = [...new Set(clauses.flatMap(buildDirs))];
+  return dirs.length > 0 ? { dirs } : {};
 }
 
 /**

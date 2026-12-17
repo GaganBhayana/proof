@@ -47,7 +47,32 @@ describe('collectRuleSources', () => {
     assert.ok(read.ok);
     assert.equal(read.value.contributing?.text, 'github one');
     assert.equal(read.value.prTemplate?.path, '.github/pull_request_template.md');
-    assert.equal(http.requests.length, 3, 'stops listing folders once both files are found');
+    assert.equal(http.requests.length, 4, 'lists the root for .gitignore, then stops once both files are found');
+    assert.ok(http.requests.every((r) => !new URL(r.url).pathname.endsWith('/docs')));
+  });
+
+  it('reads the root .gitignore at the base commit, but not one in .github or docs', async () => {
+    const { http, collect } = setup({
+      [`${CONTENTS}/.github`]: jsonResponse(200, folderListing('.github', ['.gitignore', 'CONTRIBUTING.md'])),
+      [CONTENTS]: jsonResponse(200, folderListing('', ['.gitignore', 'README.md'])),
+      [`${CONTENTS}/.github/CONTRIBUTING.md`]: jsonResponse(200, contentPayload('rules', '.github/CONTRIBUTING.md')),
+      [`${CONTENTS}/.gitignore`]: jsonResponse(200, contentPayload('dist/\n', '.gitignore')),
+    });
+    const read = await collect();
+    assert.ok(read.ok);
+    assert.deepEqual(read.value.gitignore, { path: '.gitignore', text: 'dist/\n' });
+    assert.equal(read.value.contributing?.path, '.github/CONTRIBUTING.md');
+    const paths = http.requests.map((r) => new URL(r.url));
+    assert.ok(paths.every((u) => u.searchParams.get('ref') === BASE_SHA));
+    assert.ok(!paths.some((u) => u.pathname.endsWith('/.github/.gitignore')));
+  });
+
+  it('matches .gitignore by its exact name and leaves out one over the size limit', async () => {
+    const odd = await setup({ [CONTENTS]: jsonResponse(200, folderListing('', ['.GITIGNORE', 'gitignore'])) }).collect();
+    assert.deepEqual(odd, { ok: true, value: {} });
+    const { http, collect } = setup({ [CONTENTS]: jsonResponse(200, folderListing('', ['.gitignore'], MAX_CONTENT_BYTES + 1)) });
+    assert.deepEqual(await collect(), { ok: true, value: {} });
+    assert.ok(http.requests.every((r) => !r.url.includes('gitignore')));
   });
 
   it('falls back to docs/', async () => {

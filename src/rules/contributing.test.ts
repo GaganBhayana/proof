@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
@@ -8,6 +8,7 @@ import {
   type ContributingRule,
   type RuleKind,
   type TemplateSectionRule,
+  type TextRule,
 } from './contributing.ts';
 
 const fixture = (name: string): string =>
@@ -21,7 +22,7 @@ const summary = (rules: readonly ContributingRule[]): string[] =>
   rules.map((rule) => `${rule.kind}@${rule.evidence[0]?.line}`);
 
 const kinds = (rules: readonly ContributingRule[]): RuleKind[] =>
-  rules.flatMap((rule) => (rule.kind === 'template-section' ? [] : [rule.kind]));
+  rules.flatMap((rule) => (rule.kind === 'template-section' || rule.kind === 'ignore-file' ? [] : [rule.kind]));
 
 const fixtureCases: ReadonlyArray<[string, string[]]> = [
   ['node-library.md', ['issue-required@7', 'tests-required@16', 'changelog-entry@26']],
@@ -214,7 +215,7 @@ test('template headings inside HTML comments or fenced code are not sections', (
 
 /** `kind:exempt` for each text rule, e.g. `issue-required:typo`, or the kind alone when nothing is exempt. */
 const exemptSummary = (rules: readonly ContributingRule[]): string[] =>
-  rules.flatMap((rule) => (rule.kind === 'template-section' ? [] : [rule.exempt ? `${rule.kind}:${rule.exempt.join('+')}` : rule.kind]));
+  rules.flatMap((rule) => (rule.kind === 'template-section' || rule.kind === 'ignore-file' ? [] : [rule.exempt ? `${rule.kind}:${rule.exempt.join('+')}` : rule.kind]));
 
 const QUICKPARSE = [
   '# Contributing to quickparse',
@@ -326,4 +327,87 @@ test('exemption matching stays fast on long hostile sentences', () => {
     fromContributing(text.repeat(20));
     assert.ok(performance.now() - started < 200, text.slice(0, 40));
   }
+});
+
+describe('no-build-output', () => {
+  const build = (sentence: string) =>
+    fromContributing(`# Contributing\n\n${sentence}\n`).find((r): r is TextRule => r.kind === 'no-build-output');
+
+  it('finds sentences that forbid committing build output, before or after what they name', () => {
+    for (const sentence of [
+      'Please do not commit the dist/ folder.',
+      "Don't commit build artifacts.",
+      'Never commit generated files, CI builds them.',
+      'The dist directory must not be committed.',
+      'Compiled output should not be checked in.',
+      "Build output shouldn't be committed to the repository.",
+      'Avoid committing minified bundles.',
+    ]) {
+      assert.ok(build(sentence), sentence);
+    }
+  });
+
+  it('ignores sentences that ask for build output or only mention it', () => {
+    for (const sentence of [
+      'Run npm run build to update dist/ before a release.',
+      'Commit the dist/ folder with each release.',
+      'There is no need to commit build output.',
+      'Do not commit directly to main.',
+      'Generated files live in build/.',
+    ]) {
+      assert.equal(build(sentence), undefined, sentence);
+    }
+  });
+
+  it('ignores sentences that ask to commit build output in negated wording', () => {
+    for (const sentence of [
+      "Don't forget to commit the generated files after running make generate.",
+      'Do not forget to commit the build output in dist/.',
+      'Never forget to include the compiled files in your PR.',
+      "Don't hesitate to push the dist/ changes with your fix.",
+      'Do not fail to check in generated code.',
+      'Never skip committing the build artifacts.',
+    ]) {
+      assert.equal(build(sentence), undefined, sentence);
+    }
+  });
+
+  it('needs the forbidding wording and the build output in the same instruction', () => {
+    for (const sentence of [
+      'Do not commit secrets, and always commit the generated files.',
+      'Never push directly to main, and remember that build artifacts are published by CI.',
+      "Don't commit node_modules and always include the dist/ changes.",
+    ]) {
+      assert.equal(build(sentence), undefined, sentence);
+    }
+    assert.deepEqual(build('Keep commits small, and do not commit the dist/ folder.')?.dirs, ['dist']);
+    assert.equal(build('Do not commit secrets, and do not commit generated files.')?.dirs, undefined);
+  });
+
+  it('records the directories a sentence names, or none for build output in general', () => {
+    assert.deepEqual(build('Please do not commit the dist/ or build/ folders.')?.dirs, ['dist', 'build']);
+    assert.deepEqual(build("Don't commit the build directory.")?.dirs, ['build']);
+    assert.equal(build('Never commit dist/ or other generated files.')?.dirs, undefined);
+  });
+
+  it('is never exempt for typo or docs PRs', () => {
+    const rule = build("Don't commit build artifacts. Typo fixes don't need an issue.");
+    assert.equal(rule?.exempt, undefined);
+  });
+});
+
+describe('ignore-file', () => {
+  it('adds the root .gitignore as the last rule, naming the file', () => {
+    const rules = extractContributingRules({
+      contributing: { path: 'CONTRIBUTING.md', text: 'Every pull request must be linked to an issue.\n' },
+      gitignore: { path: '.gitignore', text: '# deps\nnode_modules/\ndist/\n' },
+    });
+    const last = rules.at(-1);
+    assert.equal(last?.kind, 'ignore-file');
+    assert.deepEqual(last?.evidence, [{ note: '.gitignore lists 2 ignore patterns', file: '.gitignore' }]);
+  });
+
+  it('adds nothing for an empty or comment-only .gitignore', () => {
+    assert.deepEqual(extractContributingRules({ gitignore: { path: '.gitignore', text: '# nothing\n\n' } }), []);
+  });
 });
