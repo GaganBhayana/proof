@@ -219,7 +219,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for each weakening pattern in JS/TS, Python and Go, an added-cases-only PR (not flagged), a refactor that renames a test but keeps its assertions, and `reg-weakens-assertions` leaving `review-now` in the eval report.
 
 ### PR-026 Committed build output as a rule violation
-- Status: review (PR #29)
+- Status: done (PR #29)
 - Size: S
 - Depends on: PR-003, PR-006
 - Goal: when the scope check finds `generated` files in a directory the repository ignores (`.gitignore` at the base commit lists `dist/`, `build/` and so on) or that CONTRIBUTING says not to commit, report a `no-build-output` rule violation in addition to the churn penalty, with the matching ignore line or sentence as evidence. Reading `.gitignore` goes through the existing rule-sources collector, size-capped, at the base commit only. Item 5 of PLAN's launch-bar gap.
