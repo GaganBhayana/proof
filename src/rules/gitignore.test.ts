@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { ignoredBy, matchSegment, MAX_IGNORE_PATTERNS, MAX_PATTERN_LENGTH, parseGitignore } from './gitignore.ts';
+import { ignoredBy, matchSegment, MAX_IGNORE_PATTERNS, MAX_MATCH_STEPS, MAX_PATTERN_LENGTH, parseGitignore } from './gitignore.ts';
 
 /** The ignore line that ignores `path` under `text`, or `undefined`. */
 const lineFor = (text: string, path: string): number | undefined => ignoredBy(parseGitignore(text), path)?.line;
@@ -25,6 +25,12 @@ describe('parseGitignore', () => {
     assert.equal(plain?.text, 'dist');
     assert.equal(escaped?.text, 'name\\ ');
     assert.ok(matchSegment(escaped?.segments[1] ?? '', 'name '));
+  });
+
+  it('keeps trailing tabs and skips a byte order mark, as Git does', () => {
+    assert.equal(lineFor('dist/\t\n', 'dist/a.js'), undefined);
+    assert.equal(parseGitignore('dist\t\n')[0]?.text, 'dist\t');
+    assert.equal(lineFor('\uFEFFdist/\n', 'dist/a.js'), 1);
   });
 
   it('treats escaped # and ! as literal characters', () => {
@@ -86,6 +92,12 @@ describe('ignoredBy', () => {
     assert.equal(lineFor('dist/\n!dist/keep.js\n', 'dist/other.js'), 1);
   });
 
+  it('makes a pattern with an unclosed [ match nothing, as Git does', () => {
+    assert.equal(lineFor('dist/[\n', 'dist/['), undefined);
+    assert.equal(lineFor('[ab\n', '[ab'), undefined);
+    assert.equal(lineFor('\\[ab\n', '[ab'), 1);
+  });
+
   it('is case-sensitive, like Git on Linux', () => {
     assert.equal(lineFor('dist/\n', 'Dist/a.js'), undefined);
   });
@@ -97,5 +109,20 @@ describe('ignoredBy', () => {
     assert.equal(lineFor(pattern, `x/${name}`), undefined);
     assert.equal(lineFor('**/**/**/**/**/**/z\n', `${'d/'.repeat(60)}y`), undefined);
     assert.ok(performance.now() - start < 1_000);
+  });
+
+  it('stays fast with many hostile patterns against a deep path, and fails closed past the budget', () => {
+    const many = (line: string) => parseGitignore(Array.from({ length: MAX_IGNORE_PATTERNS }, () => line).join('\n'));
+    const deep = `${'a/'.repeat(63)}b`;
+    const longDeep = `${`${'a'.repeat(60)}/`.repeat(63)}x.js`;
+    for (const patterns of [many(`${Array(99).fill('**').join('/')}/c`), many(`${'*a'.repeat(149)}c`), many('**/a*a*a*a*a*a*a*a*a*a*c/**/d')]) {
+      const start = performance.now();
+      assert.equal(ignoredBy(patterns, deep), undefined);
+      assert.equal(ignoredBy(patterns, longDeep), undefined);
+      assert.ok(performance.now() - start < 1_500);
+    }
+    const budget = { steps: MAX_MATCH_STEPS + 1 };
+    assert.equal(ignoredBy(parseGitignore('dist/\n'), 'dist/a.js', budget), undefined);
+    assert.equal(ignoredBy(parseGitignore('dist/\n'), 'dist/a.js', { steps: 0 })?.line, 1);
   });
 });
