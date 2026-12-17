@@ -1,7 +1,7 @@
 import { classifyPath } from '../checks/scope.ts';
 import type { CheckResult, Evidence, PrFile } from '../types.ts';
 import type { IgnoreFileRule, TextRule } from './contributing.ts';
-import { ignoredBy } from './gitignore.ts';
+import { ignoredBy, type MatchBudget } from './gitignore.ts';
 
 /** Id of the committed-build-output rule result. */
 export const BUILD_OUTPUT_ID = 'rules.no-build-output';
@@ -10,6 +10,9 @@ const MAX_FILES = 5;
 /** Ignore lines are quoted up to this many characters. */
 const MAX_QUOTE = 120;
 
+/** Statuses of a path the base commit does not track; Git ignore rules never apply to tracked files. */
+const NEW_PATH: ReadonlySet<PrFile['status']> = new Set(['added', 'renamed', 'copied']);
+
 /** Points the rule removes before scoring replaces them with `weights.buildOutput`. */
 const VIOLATION_POINTS = -5;
 
@@ -17,8 +20,10 @@ const VIOLATION_POINTS = -5;
  * Checks that the PR commits no build output the project does not track: changed or added files the
  * scope check calls `generated` (under `dist/`, `build/`, minified bundles, source maps and so on)
  * that the root `.gitignore` ignores, or that a CONTRIBUTING sentence forbids (`stated`, limited to
- * the directories it names, if any). Removing such files is fine. Evidence quotes the ignore line or
- * sentence, then lists the files.
+ * the directories it names, if any). Removing such files is fine. The `.gitignore` counts only for
+ * paths the base commit does not track (added, renamed or copied): Git ignores untracked files only,
+ * so a tracked file that matches an ignore line is one the project keeps. Evidence quotes the ignore
+ * line or sentence, then lists the files.
  *
  * Returns a result whenever CONTRIBUTING states the rule; with only a `.gitignore`, only when the PR
  * breaks it, so a repository's ignore file alone adds no line to every card.
@@ -29,9 +34,10 @@ export function checkBuildOutput(files: readonly PrFile[], stated?: TextRule, ig
   const ruleEvidence: Evidence[] = [];
   const committed: string[] = [];
   const quoted = new Set<number>();
+  const budget: MatchBudget = { steps: 0 };
   let byText = false;
   for (const file of generated) {
-    const pattern = ignore === undefined ? undefined : ignoredBy(ignore.patterns, file.path);
+    const pattern = ignore === undefined || !NEW_PATH.has(file.status) ? undefined : ignoredBy(ignore.patterns, file.path, budget);
     if (pattern !== undefined && ignore !== undefined) {
       committed.push(file.path);
       if (!quoted.has(pattern.line)) {

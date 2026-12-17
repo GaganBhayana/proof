@@ -20,7 +20,9 @@ const statedRule = (sentence: string): TextRule => {
   return rule;
 };
 
-const FILES: readonly PrFile[] = [makeFile('src/index.ts'), makeFile('test/index.test.ts'), makeFile('dist/index.js'), makeFile('dist/index.min.js')];
+/** A file the base commit does not track, which is the only kind a `.gitignore` can ignore. */
+const added = (path: string): PrFile => makeFile(path, { status: 'added' });
+const FILES: readonly PrFile[] = [makeFile('src/index.ts'), makeFile('test/index.test.ts'), added('dist/index.js'), added('dist/index.min.js')];
 const files = (r: CheckResult | undefined): (string | undefined)[] => r?.evidence.filter((e) => e.note === 'Build output committed').map((e) => e.file) ?? [];
 
 describe('checkBuildOutput', () => {
@@ -49,9 +51,9 @@ describe('checkBuildOutput', () => {
   });
 
   it('honours a negated pattern', () => {
-    const result = checkBuildOutput([makeFile('dist/keep.js'), makeFile('dist/app.js')], undefined, ignoreRule('dist/*\n!dist/keep.js\n'));
+    const result = checkBuildOutput([added('dist/keep.js'), added('dist/app.js')], undefined, ignoreRule('dist/*\n!dist/keep.js\n'));
     assert.deepEqual(files(result), ['dist/app.js']);
-    assert.equal(checkBuildOutput([makeFile('dist/keep.js')], undefined, ignoreRule('dist/*\n!dist/keep.js\n')), undefined);
+    assert.equal(checkBuildOutput([added('dist/keep.js')], undefined, ignoreRule('dist/*\n!dist/keep.js\n')), undefined);
   });
 
   it('does not count removed build output, or ignored files that are not generated', () => {
@@ -60,16 +62,37 @@ describe('checkBuildOutput', () => {
   });
 
   it('quotes each ignore line once, lists at most five files and counts the rest', () => {
-    const many = Array.from({ length: 8 }, (_, i) => makeFile(`dist/f${i}.js`));
-    const result = checkBuildOutput([...many, makeFile('web/app.min.js')], undefined, ignoreRule('dist/\n*.min.js\n'));
+    const many = Array.from({ length: 8 }, (_, i) => added(`dist/f${i}.js`));
+    const result = checkBuildOutput([...many, added('web/app.min.js')], undefined, ignoreRule('dist/\n*.min.js\n'));
     assert.deepEqual(result?.evidence.filter((e) => e.file === '.gitignore').map((e) => e.line), [1, 2]);
     assert.equal(files(result).length, 5);
     assert.equal(result?.evidence.at(-1)?.note, 'and 4 more build output files');
   });
 
+  it('counts only paths the base commit does not track, since Git never ignores tracked files', () => {
+    const ignore = ignoreRule('dist/\n*.map\n');
+    const tracked = [makeFile('dist/index.js'), makeFile('build/x.js.map', { status: 'changed' })];
+    assert.equal(checkBuildOutput(tracked, undefined, ignore), undefined);
+    const moved = [makeFile('dist/a.js', { status: 'renamed', previousPath: 'src/a.js' }), makeFile('dist/b.js', { status: 'copied' })];
+    assert.deepEqual(files(checkBuildOutput(moved, undefined, ignore)), ['dist/a.js', 'dist/b.js']);
+  });
+
+  it('a CONTRIBUTING sentence still covers changes to tracked build output', () => {
+    const rule = statedRule('Do not commit changes to dist/; maintainers rebuild it on release.');
+    assert.equal(checkBuildOutput([makeFile('dist/index.js')], rule)?.passed, false);
+  });
+
+  it('stays fast on a hostile ignore file and many deep paths, then fails closed', () => {
+    const hostile = ignoreRule(Array.from({ length: 1_000 }, () => `${Array(99).fill('**').join('/')}/b`).join('\n'));
+    const paths = Array.from({ length: 200 }, (_, i) => added(`dist/${Array(62).fill('a').join('/')}/${i}.js`));
+    const start = performance.now();
+    assert.equal(checkBuildOutput(paths, undefined, hostile), undefined);
+    assert.ok(performance.now() - start < 2_000);
+  });
+
   it('cuts a long ignore line in the quote', () => {
     const long = `dist/${'x'.repeat(200)}*`;
-    const result = checkBuildOutput([makeFile(`dist/${'x'.repeat(200)}.js`)], undefined, ignoreRule(`${long}\n`));
+    const result = checkBuildOutput([added(`dist/${'x'.repeat(200)}.js`)], undefined, ignoreRule(`${long}\n`));
     const quote = result?.evidence[0]?.quote ?? '';
     assert.ok(quote.length <= 121 && quote.endsWith('…'));
   });
