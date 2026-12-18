@@ -166,7 +166,7 @@ At the rule weight of −5 `qp-commits-dist` only drops from 81 to 76, so it get
 
 ### Default weights re-tuned (PR-027, 18 Dec 2026)
 
-With all four checks from the gap list in place, a throwaway script ran the eval for every combination of `testsRemovedOrSkipped` −20, −25, −30, −35, −40, `ruleViolation` −5, −10, `docsOnly` +10, +12, +15, +18, +20 and `unrelatedChurn` −10, −20 (200 runs, other weights at their defaults, dataset unchanged). None passes the launch bar: `ft-error-message-typo` is a first-time false positive in every one. The rows that matter (skip, rule, docs; churn −10 unless noted):
+With all four checks from the gap list in place, a throwaway script ran the eval for every combination of `testsRemovedOrSkipped` −20, −25, −30, −35, −40, `ruleViolation` −5, −10, `docsOnly` +10, +12, +15, +18, +20 and `unrelatedChurn` −10, −20 (5 × 2 × 5 × 2 = 100 runs, other weights at their defaults, dataset unchanged). None passes the launch bar: `ft-error-message-typo` is a first-time false positive in every one. The rows that matter (skip, rule, docs; churn −10 unless noted):
 
 | Weights | First-time FP | `review-now` precision | Accuracy |
 | --- | --- | --- | --- |
@@ -179,8 +179,8 @@ With all four checks from the gap list in place, a throwaway script ran the eval
 | −20, −10, +15 | 2/24 | 17/18 | 75.0% |
 | −30, −10, +15 | 2/24 | 17/17 | 77.5% |
 | −30, −10, +20 | 1/24 | 18/20 | 80.0% |
-| −40, −5, +15 (beyond the candidates) | 1/24 | 18/19 | 75.0% |
-| −30, −5, +15 with churn −20 (not a candidate) | 1/24 | 18/19 | 77.5% |
+| −40, −5, +15 (stricter than the task's −30) | 1/24 | 18/19 | 75.0% |
+| −30, −5, +15 with churn −20 (outside the task's scope) | 1/24 | 18/19 | 77.5% |
 | −30, rule 0, +15 (rules switched off) | 0/24 | 19/22 | 62.5% |
 
 The new defaults change only `testsRemovedOrSkipped`, from −20 to −30:
@@ -188,7 +188,7 @@ The new defaults change only `testsRemovedOrSkipped`, from −20 to −30:
 - **Tests −30.** `qp-skips-test` drops from 70 to 60 and leaves `review-now`, so precision rises from 90.0% to 94.7%. The four other PRs that lose tests drop 10 points and stay `needs-info` (`qp-deletes-tests` 44, `ft-ai-deletes-failing-test` 49, `ft-ai-skips-failing-tests` 58, `reg-weakens-assertions` 55), so accuracy is unchanged. Every case in the set that loses tests is labelled `low-evidence`, so no newcomer is ranked lower. −25 measures the same but leaves `qp-skips-test` 5 points under the threshold. −40 would also bring `qp-deletes-tests` (34) and `ft-ai-deletes-failing-test` (39) to their `low-evidence` labels, but one skip marker would then outweigh a closing link, tests and green CI together, and the second gain rests on a one-point margin, so that would fit the weight to two cases; it is left as an override.
 - **Rules stay −5.** At −10 `ft-docstring-typo` drops from 70 to 65 and becomes a first-time false positive: its repository asks for regression tests with no typo exemption, so PR-024 cannot lift the rule. −10 does clear `go-fix-no-tests` (74 → 69) and brings `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` to `low-evidence`, but the task allows no new newcomer harm. Only `docsOnly` +20 makes up for it, and that lifts `docs-link-spam` (a first-timer's link spam) and `reg-docs-for-missing-feature` from 65 to exactly 70, into `review-now` although both are labelled `low-evidence`, and leaves `ft-docstring-typo` exactly on the threshold. Its higher accuracy comes from `needs-info`/`low-evidence` corrections, while the launch bar's own measures do not improve and precision falls to 90.0% with two `low-evidence` PRs ranked `review-now`.
 - **Docs-only stays +15.** +10 loses `ft-docstring-typo` again (2/24), +18 moves no priority, and +20 is the row above.
-- **Churn** was not a candidate here. −20 adds 7.5 points of accuracy (`qp-lockfile-only`, `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` reach `low-evidence`) without moving either launch-bar measure or any newcomer; it is worth its own decision.
+- **Churn stays −10.** It was swept, but PR-027 only re-tunes the tests, rule and docs weights, so it is not adopted here. −20 adds 7.5 points of accuracy (`qp-lockfile-only`, `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` reach `low-evidence`) without moving either launch-bar measure or any newcomer; it is worth its own decision.
 
 The launch bar still fails on first-time false positives (4.2%, 1/24); `review-now` precision passes at 94.7%. The case left is `ft-error-message-typo` (65: tests +10, CI +10, quickparse's issue rule −5). It updates the test that asserts the corrected message, so it is not docs-only and gets no +15, and the typo exemption from PR-024 covers only docs-only PRs, so the −5 stays. No candidate weight lifts it, and stricter rules lower it. Setting `ruleViolation` to 0 passes the bar on paper (0/24, 86.4%), but only because this one case lands exactly on 70; it makes every CONTRIBUTING rule worth nothing, drops accuracy to 62.5% and puts `qp-unrelated-diff` and `ft-ai-fix-with-reformat-churn` (both `needs-info`) in `review-now`, so it is not adopted. Clearing this case needs a check, not a weight: treat a typo fix whose only other change is the matching update to the test that asserts the same string as a typo fix (for the docs-only bonus and the typo exemption), which also needs the typo scanner to read the regex and template literals it now fails closed on.
 
