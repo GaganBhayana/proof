@@ -90,14 +90,18 @@ const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;
 /** C0 controls, DEL and C1 controls. */
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** The policy used when `.proof.yml` is absent or leaves an option out. Matches docs/PLAN.md. */
+/**
+ * The policy used when `.proof.yml` is absent or leaves an option out. Matches docs/PLAN.md.
+ * The weights were last re-tuned against the eval set in PR-027 (PLAN, "Default weights
+ * re-tuned"); every one can be overridden under `weights` in `.proof.yml`.
+ */
 export const DEFAULT_POLICY: Policy = deepFreeze({
   checks: { 'linked-issue': true, match: true, scope: true, tests: true, rules: true, ci: true, reproduce: false, summary: true, provenance: true },
   weights: {
     linkedIssue: 10,
     issueMatch: 15,
     testsAdded: 10,
-    testsRemovedOrSkipped: -20,
+    testsRemovedOrSkipped: -30,
     ciPassing: 10,
     ciFailing: -10,
     ruleViolation: -5,

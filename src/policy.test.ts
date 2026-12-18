@@ -32,11 +32,37 @@ test('defaults match the scoring model in docs/PLAN.md', () => {
   const d = DEFAULT_POLICY;
   assert.deepEqual(d.thresholds, { 'review-now': 70, 'needs-info': 40 });
   assert.equal(d.weights.linkedIssue, 10);
-  assert.equal(d.weights.testsRemovedOrSkipped, -20);
+  assert.equal(d.weights.testsRemovedOrSkipped, -30);
   assert.equal(d.weights.rulesTotalMin, -20);
   assert.equal(d.checks.reproduce, false, 'reproduction is opt-in');
   assert.deepEqual(d.autoClose, { enabled: false, confirm: false });
   assert.equal(d.external.includeBots, false);
+});
+
+// Pins every default weight. Changing one changes every card and the eval report, so re-run
+// `npm run eval` and record the before/after table in docs/PLAN.md before updating this test.
+test('default weights are the ones chosen against the launch bar (PR-027)', () => {
+  assert.deepEqual(DEFAULT_POLICY.weights, {
+    linkedIssue: 10,
+    issueMatch: 15,
+    testsAdded: 10,
+    testsRemovedOrSkipped: -30,
+    ciPassing: 10,
+    ciFailing: -10,
+    ruleViolation: -5,
+    buildOutput: -15,
+    rulesTotalMin: -20,
+    unrelatedChurn: -10,
+    reproVerified: 20,
+    docsOnly: 15,
+  });
+});
+
+test('the re-tuned weights stay overridable, back to the earlier defaults or the stricter candidates', () => {
+  const earlier = parsed({ weights: { testsRemovedOrSkipped: -20 } });
+  assert.deepEqual(earlier.weights, { ...DEFAULT_POLICY.weights, testsRemovedOrSkipped: -20 });
+  const stricter = parsed({ weights: { ruleViolation: -10, docsOnly: 20 } });
+  assert.deepEqual(stricter.weights, { ...DEFAULT_POLICY.weights, ruleViolation: -10, docsOnly: 20 });
 });
 
 test('an empty file, null or {} gives the defaults', () => {

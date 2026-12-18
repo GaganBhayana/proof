@@ -46,7 +46,7 @@ export const needsInfoCard: CardInput = card({
 
 /**
  * Deletes and skips tests, CI red, churn and three broken rules, with hostile text in its
- * evidence (HTML, a fake marker, mentions, links, pipes, newlines, backticks). Raw −5, score 0.
+ * evidence (HTML, a fake marker, mentions, links, pipes, newlines, backticks). Raw −15, score 0.
  */
 export const lowEvidenceCard: CardInput = card({
   linkedIssues: [],
