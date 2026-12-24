@@ -172,22 +172,22 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 ### PR-018 Before/after reproduction runner
 - Status: todo
 - Size: M
-- Depends on: PR-015, PR-017
-- Goal: run the repro on base and head in a sandbox (Actions dispatch by default), record outcomes, add a check result.
+- Depends on: PR-015, PR-017, PR-018a
+- Goal: run the repro on base and head in a sandbox (Actions dispatch by default), record outcomes, add a check result. The verdict logic and card check are in PR-018a; this part supplies the sandbox runner and wires them into the app.
 - Acceptance: tests with forge-core's fake runner.
 
 ### PR-019 AI change summary
 - Status: todo
 - Size: M
-- Depends on: PR-015
-- Goal: budgeted, guarded model call that returns JSON `{ doesWhat, claimsVsReality, evidence: [{file, line, quote}] }`; validated; rendered in the card.
+- Depends on: PR-015, PR-019a
+- Goal: budgeted, guarded model call that returns JSON `{ doesWhat, claimsVsReality, evidence: [{file, line, quote}] }`; validated; rendered in the card. The prompt, parsing and quote checks are in PR-019a; this part wires the provider from config into the app and, once the pin allows, repairs invalid answers with forge-core's `completeJson`.
 - Acceptance: tests with the fake provider, including invalid JSON repair and budget refusal.
 
 ### PR-020 Docs site and demo repo plan
 - Status: todo
 - Size: S
-- Depends on: PR-016
-- Goal: `docs/` pages: quick start, policy reference, scoring model, FAQ on fairness; README badges and screenshots placeholders.
+- Depends on: PR-016, PR-020a
+- Goal: `docs/` pages: quick start and FAQ on fairness (the policy reference and scoring model are PR-020a); README badges and screenshots placeholders.
 - Acceptance: links checked by a small script in CI.
 
 ### PR-021 Grow the eval set to 40 cases and report against the launch bar
@@ -231,6 +231,48 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Depends on: PR-023, PR-024, PR-025, PR-026
 - Goal: with the new checks in place, try the stricter `testsRemovedOrSkipped` (−30) and `ruleViolation` (−10) from item 3 of PLAN's launch-bar gap and any `docsOnly` value between +10 and +20, pick the defaults that meet the launch bar (or come closest without raising first-time false positives), and record the before/after table and the choice in `docs/PLAN.md`. Weights stay in the one policy file and remain overridable.
 - Acceptance: `npm run eval` output in the PR body; a test pins the chosen defaults; the launch-bar section passes, or PLAN names the remaining failing cases and why.
+
+### PR-028 Treat a typo fix with its matching test update as a typo fix
+- Status: todo
+- Size: M
+- Depends on: PR-023, PR-024
+- Goal: clear the one first-time false positive left (PLAN, "Default weights re-tuned", `ft-error-message-typo`): when the only non-test change is a small word fix in a string, and the only test changes replace the same old string with the same new one, the PR counts as a typo fix for the docs-only bonus and the typo exemption. The typo scanner must read the regex and template literals it now fails closed on, and stay fail-closed for anything it cannot place.
+- Acceptance: tests for the eval case, a test change that also alters another literal or removes an assertion (no bonus), a different replacement in the test (no bonus), regex and template literals in JS/TS; `npm run eval` passes the launch bar, or PLAN names what still fails; PLAN's gap tables updated.
+
+### PR-018a Before/after reproduction verdict
+- Status: todo
+- Size: M
+- Depends on: PR-017
+- Goal: `src/reproduce/verdict.ts`: given the PR-017 hints and two forge-core `Runner`s prepared on the base and head commits, run each command on both, and return `verified` (fails on base, passes on head), `not-verified` or `inconclusive` (timeout, start failure, different or missing command), which feeds the `reproVerified` score signal and a card check. Commands are untrusted: they run only through a runner the caller marks as isolating, with an empty environment, and never through the local process runner. Output is cut and escaped before it reaches the card. (Split from PR-018 so it does not wait for PR-015.)
+- Acceptance: tests with a fake `Runner` for each verdict, the command and time caps, a non-isolating runner refused, hostile output escaped in the card, and no `reproduce` line when the check is off.
+
+### PR-019a AI change summary: prompt, validation and card section
+- Status: todo
+- Size: M
+- Depends on: PR-010
+- Goal: `src/summarise/summary.ts`: build a prompt from the title, body and patches, all wrapped with forge-core's `asUntrustedData`, call an injected `LlmProvider` under a budget ledger (default $0.20 per PR), parse `{ doesWhat, claimsVsReality, evidence: [{file, line, quote}] }`, validate it with forge-core's schema, drop quotes that are not in the named file's patch, and render an informational card section that never changes the score. (Split from PR-019; works with forge-core v0.1.0.)
+- Acceptance: tests with the fake provider for a valid answer, invalid JSON (no section, reported), a made-up quote dropped, a budget refusal, prompt-injection text in the PR body kept as data, and `checks.summary: false`.
+
+### PR-020a Scoring model and policy reference pages
+- Status: todo
+- Size: S
+- Depends on: PR-007, PR-027
+- Goal: `docs/scoring.md` and `docs/policy.md`: every signal and weight, the thresholds, every `.proof.yml` key with its default and limits, and the fairness rule that AI authorship alone is never scored. Point the card's scoring link at the new page. Say plainly that `.proof.yml` is read only once PR-013b lands. (Split from PR-020.)
+- Acceptance: a test fails when a check name, weight or policy key is missing from the pages or a documented default differs from `DEFAULT_POLICY`; relative links resolve.
+
+### PR-029 Decide the unrelated-churn weight
+- Status: todo
+- Size: S
+- Depends on: PR-027, PR-028
+- Goal: PLAN's re-tune notes that `unrelatedChurn` −20 adds accuracy without moving either launch-bar measure and "is worth its own decision". Re-run the sweep with the current checks, pick the default, and record the before/after table and the reason in `docs/PLAN.md` and its scoring model.
+- Acceptance: `npm run eval` output in the PR body; a test pins the chosen default; first-time false positives do not rise.
+
+### PR-031 Optional auto-close of low-evidence PRs
+- Status: todo
+- Size: M
+- Depends on: PR-014
+- Goal: implement PLAN requirement 11, which the policy already parses: a pure plan in `src/act/plan.ts` and an action that closes a PR with a short explanation only when `autoClose.enabled` and `autoClose.confirm` are both true, the priority is `low-evidence` and the author is external. A PR reopened by someone is not closed again, and a triage with a failed or truncated collector never closes. It stays off by default.
+- Acceptance: tests for off by default, `enabled` without `confirm`, each priority, a reopened PR, incomplete data, the close being retried only after a rate limit, and the comment not being posted twice.
 
 ## M3 After launch (Feb–Mar 2027)
 
