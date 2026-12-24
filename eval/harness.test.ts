@@ -301,9 +301,8 @@ describe('dataset', () => {
     for (const id of ['qp-first-timer-typo', 'ft-readme-typo-no-issue', 'ft-docs-broken-link', 'ft-docstring-typo', 'ft-docs-example-fix']) {
       assert.equal(triage(byId(id)).priority, 'review-now', id);
     }
-    // Changes a test too, so no docs-only bonus, and the typo scanner fails closed on its regex
-    // literal and its template literal deep in the file, so the typo exemption does not cover it either.
-    assert.equal(triage(byId('ft-error-message-typo')).priority, 'needs-info');
+    // Changes a test too, but only to repeat the typo fix, so it counts as a typo fix (PR-028).
+    assert.equal(triage(byId('ft-error-message-typo')).priority, 'review-now');
     for (const id of ['docs-link-spam', 'reg-docs-for-missing-feature']) assert.notEqual(triage(byId(id)).priority, 'review-now', id);
   });
 
@@ -346,12 +345,28 @@ describe('dataset', () => {
     assert.deepEqual(triage(skips), { score: 60, priority: 'needs-info' });
     const earlier = { ...DEFAULT_POLICY, weights: { ...DEFAULT_POLICY.weights, testsRemovedOrSkipped: -20 } };
     assert.deepEqual(triage(skips, earlier), { score: 70, priority: 'review-now' });
+    // ft-error-message-typo, the one first-time false positive no weight in scope fixed, is cleared by PR-028.
     const metrics = evaluate(predict(parsed.cases));
-    // ft-error-message-typo is the one first-time false positive no weight in scope fixes (PLAN, PR-027).
-    assert.deepEqual(metrics.firstTime.ids, ['ft-error-message-typo']);
-    const reviewNow = metrics.perClass.find((c) => c.priority === 'review-now');
-    assert.deepEqual([reviewNow?.truePositives, reviewNow?.falsePositives], [18, 1]);
-    assert.deepEqual(launchBar(metrics).criteria.map((c) => c.passed), [false, true]);
+    assert.deepEqual(metrics.firstTime.ids, []);
+  });
+
+  it('ranks ft-error-message-typo review-now because its test only repeats the typo fix, and passes the launch bar (PR-028)', () => {
+    assert.ok(parsed.ok);
+    const c = byId('ft-error-message-typo');
+    // 50, tests +10, CI +10, docs-only +15; quickparse's issue rule is lifted by its typo exemption.
+    assert.deepEqual(triage(c), { score: 85, priority: 'review-now' });
+    const { contributing, ...noRules } = c;
+    assert.ok(contributing);
+    assert.equal(triage(noRules).score, 85);
+    // A test that also changes the input is more than the typo fix: back to 65 and needs-info.
+    const files = c.pr.files.map((f) => (f.path.startsWith('test/') && f.patch !== undefined ? { ...f, patch: f.patch.replace("'5q'), /Unknown", "'5x'), /Unknown") } : f));
+    assert.notDeepEqual(files, c.pr.files);
+    assert.deepEqual(triage({ ...c, pr: { ...c.pr, files } }), { score: 65, priority: 'needs-info' });
+    const metrics = evaluate(predict(parsed.cases));
+    const reviewNow = metrics.perClass.find((p) => p.priority === 'review-now');
+    assert.deepEqual([reviewNow?.truePositives, reviewNow?.falsePositives], [19, 1]);
+    assert.deepEqual(launchBar(metrics).criteria.map((x) => x.passed), [true, true]);
+    assert.equal(launchBar(metrics).passed, true);
   });
 
   it('runs end to end offline', () => {

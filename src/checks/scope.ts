@@ -1,5 +1,6 @@
 import type { Evidence, PrFile } from '../types.ts';
-import { proseTypoEdit, typoOnlyEdit } from './typo.ts';
+import { matchingTestEdit, proseTypoEdit, typoOnlyEdit } from './typo.ts';
+import type { WordFix } from './typo.ts';
 
 /** Kinds of changed file, by path. */
 export const FILE_CLASSES = ['source', 'test', 'docs', 'config', 'lockfile', 'generated', 'vendored', 'ci'] as const;
@@ -42,7 +43,8 @@ export interface ChurnFlag {
 /**
  * Whether a PR only changes documentation or fixes typos, and so cannot earn the linked-issue
  * and tests points a code change would. `basis` says which: every file is docs, or the non-docs
- * files only fix typos in comments, docstrings or string literals (see `typoOnlyEdit`).
+ * files only fix typos in comments, docstrings or string literals (see `typoOnlyEdit`), with any
+ * test changes only repeating those word fixes (see `matchingTestEdit`).
  */
 export interface DocsOnlySignal {
   readonly docsOnly: boolean;
@@ -323,23 +325,34 @@ const notDocsOnly = (message: string, evidence: readonly Evidence[] = []): DocsO
 
 /**
  * The docs-only signal: true when every changed file is a prose document, or when each other file only fixes
- * typos in comments, docstrings or prose strings. Never true for a PR that changes tests or has any
- * unrelated churn, and false for an empty PR.
+ * typos in comments, docstrings or prose strings. Test files may change only to repeat those word
+ * fixes, as when a test asserts the corrected error message; any other test change, or a test
+ * change with no typo fix in code, rules the PR out. Never true for a PR with unrelated churn,
+ * and false for an empty PR.
  */
 function docsOnlySignal(files: readonly PrFile[], classified: readonly ClassifiedFile[], churn: readonly ChurnFlag[]): DocsOnlySignal {
   if (files.length === 0) return notDocsOnly('No files changed');
   if (churn.length > 0) return notDocsOnly('Has unrelated churn');
-  const tests = classified.filter((f) => f.fileClass === 'test');
-  if (tests.length > 0) return notDocsOnly('Changes tests', tests.map((f) => ({ note: 'test file changed', file: f.path })));
   const evidence: Evidence[] = [];
+  const fixes: WordFix[] = [];
   for (const [i, file] of files.entries()) {
     const fileClass = classified[i]?.fileClass;
-    if (classified[i] !== undefined && isProseDoc(classified[i])) continue;
+    if (fileClass === 'test' || (classified[i] !== undefined && isProseDoc(classified[i]))) continue;
     const typo = fileClass !== undefined && TYPO_CLASSES.has(fileClass) && EDITED.has(file.status) ? typoOnlyEdit(file.path, file.patch) : undefined;
     if (typo === undefined || !typo.ok) {
       return notDocsOnly('Changes more than documentation and typos', [{ note: typo?.reason ?? `${fileClass ?? 'unknown'} file changed`, file: file.path }]);
     }
     for (const line of typo.lines) evidence.push({ note: 'typo fixed in a comment or string', file: file.path, line });
+    fixes.push(...typo.words);
+  }
+  const tests = files.filter((_, i) => classified[i]?.fileClass === 'test');
+  if (tests.length > 0 && fixes.length === 0) return notDocsOnly('Changes tests', tests.map((f) => ({ note: 'test file changed', file: f.path })));
+  for (const file of tests) {
+    const match = EDITED.has(file.status) ? matchingTestEdit(file.path, file.patch, fixes) : undefined;
+    if (match === undefined || !match.ok) {
+      return notDocsOnly('Changes tests beyond the same typo fix', [{ note: match?.reason ?? `test file ${file.status}`, file: file.path }]);
+    }
+    for (const line of match.lines) evidence.push({ note: 'test updated for the same typo fix', file: file.path, line });
   }
   const docs = classified.filter(isProseDoc).length;
   const typoOnly = files.every((file, i) => {
@@ -349,5 +362,9 @@ function docsOnlySignal(files: readonly PrFile[], classified: readonly Classifie
   if (evidence.length === 0) {
     return { docsOnly: true, basis: 'docs', typoOnly, message: `Only changes documentation (${plural(docs, 'file')})`, evidence: [] };
   }
-  return { docsOnly: true, basis: 'typo', typoOnly, message: 'Only changes documentation and fixes typos in comments or strings', evidence };
+  const message =
+    tests.length > 0
+      ? 'Only fixes typos in comments or strings, and the tests that check the same text'
+      : 'Only changes documentation and fixes typos in comments or strings';
+  return { docsOnly: true, basis: 'typo', typoOnly, message, evidence };
 }

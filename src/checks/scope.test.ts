@@ -300,6 +300,52 @@ describe('docsOnly', () => {
     });
   });
 
+  describe('a typo fix with the matching test update', () => {
+    // The eval's ft-error-message-typo: a template literal deep in a file and a regex in the test.
+    const message = makeFile('src/errors.ts', {
+      patch: '@@ -5,2 +5,2 @@\n \n-  return new RangeError(`Unknwon unit: ${unit}`);\n+  return new RangeError(`Unknown unit: ${unit}`);',
+    });
+    const testPatch = (after: string, before = "  assert.throws(() => parseStrict('5q'), /Unknwon unit/);") => `@@ -8,2 +8,2 @@\n \n-${before}\n+${after}`;
+    const test = (after: string, before?: string) => makeFile('test/errors.test.ts', { patch: testPatch(after, before) });
+    const matching = test("  assert.throws(() => parseStrict('5q'), /Unknown unit/);");
+
+    it('counts as a typo fix, naming the fixed and the updated lines', () => {
+      assert.deepEqual(signal([message, matching]), {
+        docsOnly: true,
+        basis: 'typo',
+        typoOnly: true,
+        message: 'Only fixes typos in comments or strings, and the tests that check the same text',
+        evidence: [
+          { note: 'typo fixed in a comment or string', file: 'src/errors.ts', line: 6 },
+          { note: 'test updated for the same typo fix', file: 'test/errors.test.ts', line: 9 },
+        ],
+      });
+    });
+
+    it('does not count when the test also changes another literal, removes an assertion or fixes the word differently', () => {
+      const beyond = (files: PrFile[]) => [signal(files).docsOnly, signal(files).message, signal(files).evidence.map((e) => e.note)];
+      const otherLiteral = test("  assert.throws(() => parseStrict('5x'), /Unknown unit/);");
+      assert.deepEqual(beyond([message, otherLiteral]), [false, 'Changes tests beyond the same typo fix', ['not a small fix inside a comment or string']]);
+      const removed = makeFile('test/errors.test.ts', {
+        patch: "@@ -8,3 +8,2 @@\n \n-  assert.throws(() => parseStrict('5q'), /Unknwon unit/);\n-  assert.throws(() => parseStrict('5z'), /Unknwon unit/);\n+  assert.throws(() => parseStrict('5q'), /Unknown unit/);",
+      });
+      assert.deepEqual(beyond([message, removed]), [false, 'Changes tests beyond the same typo fix', ['lines added or removed']]);
+      const different = test("  assert.throws(() => parseStrict('5q'), /Unkown unit/);");
+      assert.deepEqual(beyond([message, different]), [false, 'Changes tests beyond the same typo fix', ['not the same word fix as in the code']]);
+      assert.deepEqual(beyond([message, matching, makeFile('test/new.test.ts', { status: 'added', patch: '@@ -0,0 +1,1 @@\n+test();' })]), [
+        false,
+        'Changes tests beyond the same typo fix',
+        ['test file added'],
+      ]);
+    });
+
+    it('does not count when the code change is more than the typo, or when only docs change', () => {
+      const code = makeFile('src/errors.ts', { patch: '@@ -5,1 +5,1 @@\n-  return new RangeError(`Unknwon unit: ${unit}`);\n+  return new TypeError(`Unknown unit: ${unit}`);' });
+      assert.equal(signal([code, matching]).docsOnly, false);
+      assert.deepEqual([signal([readmeFix, matching]).docsOnly, signal([readmeFix, matching]).message], [false, 'Changes tests']);
+    });
+  });
+
   it('is false for a code change, a file of an unknown language, a renamed file and a vendored file', () => {
     const code = makeFile('src/parse.ts', { patch: '@@ -1,1 +1,1 @@\n-return a;\n+return b;' });
     assert.equal(signal([readmeFix, code]).docsOnly, false);
