@@ -233,7 +233,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: `npm run eval` output in the PR body; a test pins the chosen defaults; the launch-bar section passes, or PLAN names the remaining failing cases and why.
 
 ### PR-028 Treat a typo fix with its matching test update as a typo fix
-- Status: todo
+- Status: done (PR #32)
 - Size: M
 - Depends on: PR-023, PR-024
 - Goal: clear the one first-time false positive left (PLAN, "Default weights re-tuned", `ft-error-message-typo`): when the only non-test change is a small word fix in a string, and the only test changes replace the same old string with the same new one, the PR counts as a typo fix for the docs-only bonus and the typo exemption. The typo scanner must read the regex and template literals it now fails closed on, and stay fail-closed for anything it cannot place.
