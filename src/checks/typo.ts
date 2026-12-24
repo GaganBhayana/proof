@@ -101,10 +101,16 @@ interface Hunk {
   readonly blocks: ChangeBlock[];
 }
 
-/** One word a typo fix replaced, exactly as written on each side. */
+/** One word a typo fix replaced, exactly as written on each side, with where it sits. */
 export interface WordFix {
   readonly from: string;
   readonly to: string;
+  /** The text it sits in: comment text (also any prose document), a string literal or a regular expression body. */
+  readonly in: 'comment' | 'string' | 'regex';
+  /** The nearest word before it in the same comment, string or regex body (new side); absent when it comes first. */
+  readonly previous?: string;
+  /** The nearest word after it in the same comment, string or regex body (new side); absent when it comes last. */
+  readonly next?: string;
 }
 
 /**
@@ -144,26 +150,37 @@ export function syntaxFor(path: string): Syntax | undefined {
  * nothing else (digits, punctuation, code) different. Fails closed; see the module comment.
  */
 export function typoOnlyEdit(path: string, patch: string | undefined): TypoEditResult {
-  return scanEdit(path, patch, SOURCE_EDIT, () => true);
+  return scanEdit(path, patch, SOURCE_EDIT, () => undefined);
 }
 
 /**
  * True when a test file's `patch` only repeats a typo fix made elsewhere: every changed line
  * replaces one old line, and on each only whole words inside string literals, regular expression
  * literals or comments change, each replacement being one of `fixes` (same old word, same new
- * word, same case). Anything else on the line, an added or removed line (a dropped assertion),
- * or a word fixed differently fails. The scanner rules of {@link typoOnlyEdit} apply, except that
- * strings need not read as prose: the code side already showed the text is a sentence.
+ * word, same case). In a string or regex the fixed word must also stand in the same text as in
+ * the code: its word before or its word after must be the same as there, so an input such as
+ * `spell('recieve')` changed by a comment's fix does not count. Anything else on the line, an
+ * added or removed line (a dropped assertion), or a word fixed differently fails. The scanner rules
+ * of {@link typoOnlyEdit} apply, except that strings need not read as prose: the code side already
+ * showed the text is a sentence.
  */
 export function matchingTestEdit(path: string, patch: string | undefined, fixes: readonly WordFix[]): TypoEditResult {
-  const known = new Set(fixes.map((f) => fixKey(f.from, f.to)));
-  return scanEdit(path, patch, TEST_EDIT, (from, to) => known.has(fixKey(from, to)));
+  return scanEdit(path, patch, TEST_EDIT, (fix) => {
+    const same = fixes.filter((f) => f.from === fix.from && f.to === fix.to);
+    if (same.length === 0) return 'not the same word fix as in the code';
+    if (fix.in === 'comment' || same.some((f) => sharesNeighbour(f, fix))) return undefined;
+    return 'the same word fix in other text than in the code';
+  });
 }
 
-const fixKey = (from: string, to: string): string => `${from}\u0000${to}`;
+const sharesNeighbour = (a: WordFix, b: WordFix): boolean =>
+  (a.previous !== undefined && a.previous === b.previous) || (a.next !== undefined && a.next === b.next);
 
-/** The shared hunk loop of {@link typoOnlyEdit} and {@link matchingTestEdit}. */
-function scanEdit(path: string, patch: string | undefined, allow: Allow, accept: (from: string, to: string) => boolean): TypoEditResult {
+/**
+ * The shared hunk loop of {@link typoOnlyEdit} and {@link matchingTestEdit}; `accept` returns why
+ * a replaced word does not qualify, or `undefined`.
+ */
+function scanEdit(path: string, patch: string | undefined, allow: Allow, accept: (fix: WordFix) => string | undefined): TypoEditResult {
   const syntax = syntaxFor(path);
   if (syntax === undefined) return { ok: false, reason: 'language not recognised' };
   if (patch === undefined) return { ok: false, reason: 'no patch' };
@@ -182,7 +199,8 @@ function scanEdit(path: string, patch: string | undefined, allow: Allow, accept:
     if (old.at(-1)?.after.kind !== 'code' || now.at(-1)?.after.kind !== 'code') return { ok: false, reason: 'unclosed comment or string' };
     const problem = checkBlocks(hunk, old, now, allow, words);
     if (problem !== undefined) return { ok: false, reason: problem };
-    if (!words.every((w) => accept(w.from, w.to))) return { ok: false, reason: 'not the same word fix as in the code' };
+    const refused = words.map(accept).find((reason) => reason !== undefined);
+    if (refused !== undefined) return { ok: false, reason: refused };
     if (!startsInCode(hunk, syntax) && !safeFromEveryStart(hunk, syntax, allow)) return { ok: false, reason: 'the change may be code if the hunk starts inside a comment or string' };
     for (const block of hunk.blocks) for (const ni of block.new) lines.push(hunk.new.start + ni);
   }
@@ -435,23 +453,56 @@ function scanSide(lines: readonly string[], syntax: Syntax, start: Mode): Scanne
 const REGEX_BEFORE = new Set('(,=:[!&|?{;+-*%<>~^');
 const REGEX_KEYWORDS = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'yield', 'await', 'instanceof']);
 
+/** Statements whose `(...)` may be followed by a regular expression: `if (a) /x/.test(s)`. */
+const PAREN_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
+
 /**
  * JavaScript: what a `/` at `i` in code starts. A regular expression after an operator, an opening
- * bracket, a comma, `;` or a keyword such as `return`; division after a name, a number or a closing
- * `)` or `]`. Unsure at the start of a line (the line before may end in a name), after `}` (a
- * block or an object literal) and after `++` or `--` (prefix or postfix): the scanner fails there.
+ * bracket, a comma, `;`, a keyword such as `return` or the `)` of `if (...)`, `while (...)`,
+ * `for (...)` or `with (...)`; division after a name (also a keyword used as a property, `a.in`),
+ * a number, `]` or any other `)`. Unsure at the start of a line (the line before may end in a
+ * name), after `}` (a block or an object literal), after `++` or `--` (prefix or postfix) and after
+ * a `)` whose `(` is not on the line: the scanner fails there. `mask` holds what the line is up to
+ * `i`, so brackets inside strings are not counted.
  */
-function slashStarts(text: string, i: number): 'regex' | 'division' | 'unsure' {
-  let j = i - 1;
-  while (j >= 0 && /\s/.test(text[j] as string)) j--;
+function slashStarts(text: string, i: number, mask: Uint8Array): 'regex' | 'division' | 'unsure' {
+  const j = skipSpaceBack(text, i - 1);
   if (j < 0) return 'unsure';
   const prev = text[j] as string;
   if (prev === '}' || ((prev === '+' || prev === '-') && text[j - 1] === prev)) return 'unsure';
+  if (prev === ')') {
+    const open = matchingParen(text, mask, j);
+    if (open < 0) return 'unsure';
+    const word = wordBefore(text, skipSpaceBack(text, open - 1));
+    return word !== undefined && PAREN_KEYWORDS.has(word) ? 'regex' : 'division';
+  }
   if (REGEX_BEFORE.has(prev)) return 'regex';
-  if (!/[\w$]/.test(prev)) return 'division';
+  const word = wordBefore(text, j);
+  return word !== undefined && REGEX_KEYWORDS.has(word) ? 'regex' : 'division';
+}
+
+const skipSpaceBack = (text: string, j: number): number => {
+  while (j >= 0 && /\s/.test(text[j] as string)) j--;
+  return j;
+};
+
+/** The name ending at `j`, unless it is a property (`a.in`, `a?.if`); `undefined` when there is none. */
+function wordBefore(text: string, j: number): string | undefined {
+  if (j < 0 || !/[\w$]/.test(text[j] as string)) return undefined;
   let k = j;
   while (k > 0 && /[\w$]/.test(text[k - 1] as string)) k--;
-  return REGEX_KEYWORDS.has(text.slice(k, j + 1)) ? 'regex' : 'division';
+  return text[skipSpaceBack(text, k - 1)] === '.' ? undefined : text.slice(k, j + 1);
+}
+
+/** The index of the code `(` that the code `)` at `close` closes, or -1 when it is not on the line. */
+function matchingParen(text: string, mask: Uint8Array, close: number): number {
+  let depth = 0;
+  for (let k = close; k >= 0; k--) {
+    if (mask[k] !== CODE) continue;
+    if (text[k] === ')') depth++;
+    else if (text[k] === '(' && --depth === 0) return k;
+  }
+  return -1;
 }
 
 /**
@@ -547,7 +598,7 @@ function scanLine(text: string, before: Mode, syntax: Syntax, lenient: boolean):
       continue;
     }
     if (syntax.regex && text[i] === '/') {
-      const starts = slashStarts(text, i);
+      const starts = slashStarts(text, i, mask);
       if (starts === 'unsure') return 'unreadable';
       if (starts === 'regex') {
         const end = regexEnd(text, i);
@@ -609,9 +660,24 @@ function wordChanges(before: string, beforeMask: Uint8Array, after: string, afte
     if (x === y) continue;
     // Odd indexes are words; even ones are what lies between them, which must not change.
     if (k % 2 === 0 || changed.length >= MAX_WORDS_PER_LINE || !smallWordEdit(x, y)) return undefined;
-    changed.push({ from: x, to: y });
+    changed.push(wordFix(x, y, after, afterMask, start + b.slice(0, k).join('').length));
   }
   return changed.length > 0 ? changed : undefined;
+}
+
+const WORD_RUN = /\p{L}+/gu;
+
+/** A {@link WordFix} for the word `to` at `at` in `line`, with its neighbours in the same comment, string or regex body. */
+function wordFix(from: string, to: string, line: string, mask: Uint8Array, at: number): WordFix {
+  const m = mask[at];
+  let first = at;
+  while (first > 0 && mask[first - 1] === m) first--;
+  let last = at + to.length;
+  while (last < line.length && mask[last] === m) last++;
+  const previous = line.slice(first, at).match(WORD_RUN)?.at(-1);
+  const next = line.slice(at + to.length, last).match(WORD_RUN)?.[0];
+  const where = m === STRING ? 'string' : m === REGEX ? 'regex' : 'comment';
+  return { from, to, in: where, ...(previous === undefined ? {} : { previous }), ...(next === undefined ? {} : { next }) };
 }
 
 /**

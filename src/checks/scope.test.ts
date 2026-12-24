@@ -322,7 +322,7 @@ describe('docsOnly', () => {
       });
     });
 
-    it('does not count when the test also changes another literal, removes an assertion or fixes the word differently', () => {
+    it('does not count when the test also changes another literal or an input, removes an assertion or fixes the word differently', () => {
       const beyond = (files: PrFile[]) => [signal(files).docsOnly, signal(files).message, signal(files).evidence.map((e) => e.note)];
       const otherLiteral = test("  assert.throws(() => parseStrict('5x'), /Unknown unit/);");
       assert.deepEqual(beyond([message, otherLiteral]), [false, 'Changes tests beyond the same typo fix', ['not a small fix inside a comment or string']]);
@@ -330,6 +330,8 @@ describe('docsOnly', () => {
         patch: "@@ -8,3 +8,2 @@\n \n-  assert.throws(() => parseStrict('5q'), /Unknwon unit/);\n-  assert.throws(() => parseStrict('5z'), /Unknwon unit/);\n+  assert.throws(() => parseStrict('5q'), /Unknown unit/);",
       });
       assert.deepEqual(beyond([message, removed]), [false, 'Changes tests beyond the same typo fix', ['lines added or removed']]);
+      const input = test("  assert.ok(isWord('Unknown'));", "  assert.ok(isWord('Unknwon'));");
+      assert.deepEqual(beyond([message, input]), [false, 'Changes tests beyond the same typo fix', ['the same word fix in other text than in the code']]);
       const different = test("  assert.throws(() => parseStrict('5q'), /Unkown unit/);");
       assert.deepEqual(beyond([message, different]), [false, 'Changes tests beyond the same typo fix', ['not the same word fix as in the code']]);
       assert.deepEqual(beyond([message, matching, makeFile('test/new.test.ts', { status: 'added', patch: '@@ -0,0 +1,1 @@\n+test();' })]), [

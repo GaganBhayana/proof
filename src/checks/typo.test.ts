@@ -59,6 +59,9 @@ const accepted: ReadonlyArray<[string, string, string, readonly number[]]> = [
   ['a comment after a regex with a slash in a class and an escaped slash', 'src/a.js', hunk(1, "-const re = /[/'\\/]+/gu; // recieve", "+const re = /[/'\\/]+/gu; // receive"), [1]],
   ['a regex after return', 'src/a.ts', hunk(1, '-  return /"/.test(s); // teh quote', '+  return /"/.test(s); // the quote'), [1]],
   ['a comment after division', 'src/a.ts', hunk(1, '-const half = total / 2; // teh half', '+const half = total / 2; // the half'), [1]],
+  ['a comment after division of a bracketed sum', 'src/a.ts', hunk(1, '-const mid = (lo + f("(")) / 2; // teh middle', '+const mid = (lo + f("(")) / 2; // the middle'), [1]],
+  ['a comment after division of a property named like a keyword', 'src/a.ts', hunk(1, '-const half = range.in / 2; // teh half', '+const half = range.in / 2; // the half'), [1]],
+  ['a comment after the regex of an if statement', 'src/a.ts', hunk(1, '-  if (ok) /"/.test(s); // teh quote', '+  if (ok) /"/.test(s); // the quote'), [1]],
   [
     // Read from inside a template literal, `Unknwon unit` would be two words side by side in code.
     'a one-line template literal deep in a TypeScript file',
@@ -109,6 +112,7 @@ const rejected: ReadonlyArray<[string, string, string | undefined, string]> = [
   ['an unclosed string on one line', 'src/a.ts', hunk(1, '-const s = "recieve', '+const s = "receive'), 'cannot read the code around the change'],
   ['a slash at the start of a line', 'src/a.ts', hunk(1, '  / 2; const q = "/"', '-const t = "a recieve b";', '+const t = "a receive b";'), 'cannot read the code around the change'],
   ['a slash after a closing brace', 'src/a.ts', hunk(1, 'if (a) {} /"/.test(s)', '-// recieve', '+// receive'), 'cannot read the code around the change'],
+  ['a slash after a ) whose ( is on another line', 'src/a.ts', hunk(1, '  ) / "/"', '-// recieve', '+// receive'), 'cannot read the code around the change'],
   ['a slash after ++', 'src/a.ts', hunk(1, 'x = i++ / 2; // "', '-// recieve', '+// receive'), 'cannot read the code around the change'],
   ['a regular expression that does not close', 'src/a.ts', hunk(1, 'const q = /"[/;', '-// recieve', '+// receive'), 'cannot read the code around the change'],
   ['a word inside a regular expression in source', 'src/units.ts', hunk(1, '-const unit = /^(?:kb|mb|gb) unts$/i;', '+const unit = /^(?:kb|mb|gb) units$/i;'), NOT_PROSE],
@@ -271,17 +275,25 @@ describe('typo fixes report the words they replace', () => {
   it('in order, with repeats, as written', () => {
     const result = typoOnlyEdit('src/a.ts', hunk(1, '-// Units are seperate; an error occured, Occured.', '+// Units are separate; an error occurred, Occurred.'));
     assert.deepEqual(result.ok && result.words, [
-      { from: 'seperate', to: 'separate' },
-      { from: 'occured', to: 'occurred' },
-      { from: 'Occured', to: 'Occurred' },
+      { from: 'seperate', to: 'separate', in: 'comment', previous: 'are', next: 'an' },
+      { from: 'occured', to: 'occurred', in: 'comment', previous: 'error', next: 'Occurred' },
+      { from: 'Occured', to: 'Occurred', in: 'comment', previous: 'occurred' },
     ]);
     const prose = proseTypoEdit(hunk(1, '-Retrun early.', '+Return early.'));
-    assert.deepEqual(prose.ok && prose.words, [{ from: 'Retrun', to: 'Return' }]);
+    assert.deepEqual(prose.ok && prose.words, [{ from: 'Retrun', to: 'Return', in: 'comment', next: 'early' }]);
+  });
+
+  it('with the neighbours inside the same string, not across code or an interpolation', () => {
+    const first = typoOnlyEdit('src/a.ts', hunk(1, "-  log('Saved it', `Unknwon unit: ${unit}`);", "+  log('Saved it', `Unknown unit: ${unit}`);"));
+    assert.deepEqual(first.ok && first.words, [{ from: 'Unknwon', to: 'Unknown', in: 'string', next: 'unit' }]);
+    const after = typoOnlyEdit('src/a.ts', hunk(1, '-  log(`Unit ${unit} nto found`);', '+  log(`Unit ${unit} not found`);'));
+    assert.deepEqual(after.ok && after.words, [{ from: 'nto', to: 'not', in: 'string', next: 'found' }]);
   });
 });
 
 describe('matchingTestEdit', () => {
-  const fixes = [{ from: 'Unknwon', to: 'Unknown' }];
+  // As typoOnlyEdit reports the eval's code fix, `Unknwon unit: ${unit}` in a template literal.
+  const fixes = [{ from: 'Unknwon', to: 'Unknown', in: 'string', next: 'unit' }] as const;
   const regexTest = hunk(8, '', "-  assert.throws(() => parseStrict('5q'), /Unknwon unit/);", "+  assert.throws(() => parseStrict('5q'), /Unknown unit/);");
 
   const ok: ReadonlyArray<[string, string, string, readonly number[]]> = [
@@ -296,6 +308,7 @@ describe('matchingTestEdit', () => {
   }
 
   const SAME = 'not the same word fix as in the code';
+  const OTHER_TEXT = 'the same word fix in other text than in the code';
   const rejected: ReadonlyArray<[string, string, string, string]> = [
     [
       'a test that also changes another literal',
@@ -324,6 +337,14 @@ describe('matchingTestEdit', () => {
     ['the same word in another case', 'test/errors.test.ts', hunk(8, '-  assert.match(msg, /unknwon unit/);', '+  assert.match(msg, /unknown unit/);'), SAME],
     ['a second word the code did not fix', 'test/errors.test.ts', hunk(8, '-  assert.match(msg, /Unknwon unti/);', '+  assert.match(msg, /Unknown unit/);'), SAME],
     ['the same word in code', 'test/errors.test.ts', hunk(8, '-  assert.ok(isUnknwon(u));', '+  assert.ok(isUnknown(u));'), NOT_PROSE],
+    ['the same word as a test input of its own', 'test/errors.test.ts', hunk(8, "-  assert.ok(isWord('Unknwon'));", "+  assert.ok(isWord('Unknown'));"), OTHER_TEXT],
+    ['the same word in another sentence', 'test/errors.test.ts', hunk(8, "-  assert.equal(f('an Unknwon thing'), 1);", "+  assert.equal(f('an Unknown thing'), 1);"), OTHER_TEXT],
+    [
+      'a code change after the regex of an if statement, which is not division',
+      'test/errors.test.ts',
+      hunk(8, "-  if (ok) /'/.test(s) && Unknwon(x); // it's", "+  if (ok) /'/.test(s) && Unknown(x); // it's"),
+      NOT_PROSE,
+    ],
     ['a test file in a language the scanner does not read', 'spec/errors_spec.rb', hunk(8, "-  expect { x }.to raise_error(/Unknwon unit/)", "+  expect { x }.to raise_error(/Unknown unit/)"), 'language not recognised'],
   ];
   for (const [name, path, patch, reason] of rejected) {
