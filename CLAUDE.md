@@ -23,7 +23,7 @@ for d in "$(npm root -g 2>/dev/null)/@types/node" /opt/npm-tools/node_modules/@t
 done
 # forge-core is a Git dependency: build the tag pinned in package.json the way npm would,
 # again whenever the pin moves
-FORGE_CORE_TAG=v0.1.0
+FORGE_CORE_TAG=v0.3.0
 [ "v$(node -p "require('./node_modules/forge-core/package.json').version" 2>/dev/null)" = "$FORGE_CORE_TAG" ] &&
   [ -e node_modules/forge-core/dist ] || {
   rm -rf node_modules/forge-core &&

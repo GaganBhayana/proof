@@ -13,5 +13,6 @@ export type * from './act/actions.ts';
 export { canRecheck, MAX_COMMENT_LENGTH, parseCommand } from './commands.ts';
 export type * from './commands.ts';
 export { readPermission } from './collect/permission.ts';
+export { MAX_POLICY_BYTES, POLICY_PATH, readPolicyFile } from './collect/policy.ts';
 export { createEventHandler, TRIAGE_ACTIONS } from './handlers.ts';
 export type * from './handlers.ts';
