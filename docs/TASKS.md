@@ -282,3 +282,29 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Depends on: PR-013a
 - Goal: `src/checks/provenance.ts` reads `Co-Authored-By` and `Generated-By`-style trailers from the PR's commits (only the trailer block at the end of each message) and reports which known coding agents are named, as an informational check shown on the card. It scores 0 points: PRoof never judges a PR by being AI-written alone. Agent names live in one list in the same file.
 - Acceptance: tests for one and several agents, trailers in the message body (ignored), mixed case, a human co-author, no commits, and a test that the score is unchanged with and without the check.
+
+## Documentation (owner request, 25 Dec 2026)
+
+These two tasks belong to no milestone and do not hold up a release. The docs describe the code on `main` when the PR opens. Anything that is not built yet is labelled **Planned** with its task id, and is never shown as working. Commands and code samples in the docs must run against today's code. A chart may only show numbers that a command in this repository printed, with that command, the commit and the date under the chart; with no measured data, there is no chart.
+
+### PR-D1 Onboarding docs
+- Status: todo
+- Size: M
+- Depends on: none
+- Goal: a README "Quick start" (clone, `npm install`, `npm run check`, `npm run eval`, and how to read the launch-bar output). New pages in `docs/`, linked from the README:
+  - `getting-started.md`: Node 22.18+, the forge-core Git dependency and how npm builds it, the offline setup from `CLAUDE.md`, and triaging one eval case offline with `triagePr`.
+  - `configuration.md`: every `.proof.yml` option in `src/policy.ts` with its default: checks, weights, thresholds and labels. Auto-close is off unless `enabled` and `confirm` are both true. PR-020a later turns this page into the docs-site reference.
+  - `troubleshooting.md`: policy validation messages, eval failures, the forge-core build, and rate limits or truncated lists in the collectors.
+  - `architecture.md`: Mermaid diagrams of the layers (collect → checks → score → card → act) and of the main flow: delivery → `createEventHandler` → `runPipeline` → sticky card, labels and check run.
+  Installing PRoof as a GitHub App (PR-015) or an Action (PR-016), reading `.proof.yml` from the base commit (PR-013b), reproduction (PR-018, PR-018a) and the AI summary (PR-019, PR-019a) are labelled Planned.
+- Acceptance: a test checks every relative link and anchor in `README.md` and `docs/`. Each Mermaid block uses `flowchart`, `sequenceDiagram`, `classDiagram` or `stateDiagram-v2`, and the PR says it rendered with `mmdc`. A test checks that every key in `configuration.md` exists in the default policy and that every default policy key is documented. The PR lists the quick-start commands it ran and their results.
+
+### PR-D2 Use-case guide
+- Status: todo
+- Size: M
+- Depends on: none
+- Goal: `docs/use-cases.md`, linked from the README:
+  - **Individual maintainer:** a busy open-source repository sorting first-time and agent-written PRs.
+  - **Enterprise team lead:** triaging agent-written PRs by evidence before human review, with a stricter `.proof.yml`.
+  Each scenario has an example that runs today: the pipeline with fake collectors and actions on eval-style input, printing the card. It also gives rollout steps (start with labels and the card only, keep auto-close off), the GitHub permissions the collectors and actions use (from the endpoints in `src/collect/` and `src/act/`), and security and fairness notes: PR text is data, PR code never runs in M1, and the provenance note scores 0. One chart shows the launch-bar numbers `npm run eval` prints, with the command, commit and date under it. Hosting and install flows are labelled Planned.
+- Acceptance: the examples are files run by a test. A test checks that the chart's numbers match what the eval harness returns on the committed dataset. Links are checked as in PR-D1.
