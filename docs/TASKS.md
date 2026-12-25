@@ -147,7 +147,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: integration test with signed fixtures, verified and parsed with forge-core v0.1.0: PR opened, an ignored action, recheck from a writer, recheck from a reader (refused), recheck on a plain issue, a bot comment and a bad signature.
 
 ### PR-015 App entry and `/proof recheck`
-- Status: todo
+- Status: done (PR #35)
 - Size: S
 - Depends on: PR-015b; external: forge-core FC-014, FC-015 and FC-017 in a released forge-core tag (move the pin)
 - Goal: `src/app.ts` wires forge-core's `createApp` and installation-scoped clients to the PR-015b handlers: one handler per delivery, the collectors and actions built for the installation, the commenter's permission read with `readPermission`.

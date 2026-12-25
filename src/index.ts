@@ -16,3 +16,5 @@ export { readPermission } from './collect/permission.ts';
 export { MAX_POLICY_BYTES, POLICY_PATH, readPolicyFile } from './collect/policy.ts';
 export { createEventHandler, TRIAGE_ACTIONS } from './handlers.ts';
 export type * from './handlers.ts';
+export { APP_EVENTS, createProofApp } from './app.ts';
+export type * from './app.ts';
