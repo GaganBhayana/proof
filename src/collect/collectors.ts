@@ -4,6 +4,7 @@ import type { LinkedIssueRef } from '../types.ts';
 import type { GitHubReader } from './github.ts';
 import { collectIssues } from './issues.ts';
 import type { RepoRef } from './map.ts';
+import { readPolicyFile } from './policy.ts';
 import { collectPullRequest, type PullCollection } from './pull.ts';
 import { collectRuleSources } from './sources.ts';
 
@@ -14,8 +15,8 @@ export interface GitHubCollectorOptions {
   readonly repo: RepoRef;
   readonly number: number;
   /**
-   * Reads `.proof.yml`. Reading the file from the repository is a later task (PR-013b); until
-   * then the default reports no policy file, so the default policy applies.
+   * Reads `.proof.yml`. Defaults to {@link readPolicyFile} at the PR's base commit, so a PR cannot
+   * change the policy it is checked against; a missing file means the default policy.
    */
   readonly policy?: () => Promise<StepResult<unknown>>;
   /** Told about truncated parts, the first-time fallback and skipped issue links. */
@@ -24,7 +25,7 @@ export interface GitHubCollectorOptions {
 
 /**
  * The pipeline's {@link Collectors} over the GitHub REST API. The PR is read once and shared:
- * the rule sources are read at its base commit.
+ * the rule sources and `.proof.yml` are read at its base commit.
  */
 export function createGitHubCollectors(options: GitHubCollectorOptions): Collectors {
   const { reader, repo, number, log } = options;
@@ -39,7 +40,12 @@ export function createGitHubCollectors(options: GitHubCollectorOptions): Collect
       const read = await readPull();
       return read.ok ? ok(read.value.snapshot) : read;
     },
-    policy: options.policy ?? (async () => ok(undefined)),
+    policy:
+      options.policy ??
+      (async () => {
+        const read = await readPull();
+        return read.ok ? readPolicyFile(reader, repo, read.value.snapshot.baseSha) : read;
+      }),
     async issues(refs: readonly LinkedIssueRef[]) {
       const read = await collectIssues(reader, repo, refs);
       if (!read.ok) return read;

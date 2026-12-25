@@ -4,12 +4,14 @@ import {
   ACTION_NAMES,
   MAX_COMMENT_LENGTH,
   MAX_ISSUES_FETCHED,
+  POLICY_PATH,
   VERSION,
   TRIAGE_ACTIONS,
   canRecheck,
   createEventHandler,
   createGitHubActions,
   createGitHubCollectors,
+  readPolicyFile,
   issuesToFetch,
   parseCommand,
   readPermission,
@@ -31,6 +33,8 @@ test('exports the pipeline entry points', () => {
 test('exports the GitHub collectors and actions', () => {
   assert.equal(typeof createGitHubCollectors, 'function');
   assert.equal(typeof createGitHubActions, 'function');
+  assert.equal(typeof readPolicyFile, 'function');
+  assert.equal(POLICY_PATH, '.proof.yml');
   assert.deepEqual(ACTION_NAMES, ['card', 'labels', 'check-run']);
 });
 
