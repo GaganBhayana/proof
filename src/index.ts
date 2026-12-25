@@ -15,3 +15,5 @@ export type * from './commands.ts';
 export { readPermission } from './collect/permission.ts';
 export { createEventHandler, TRIAGE_ACTIONS } from './handlers.ts';
 export type * from './handlers.ts';
+export { APP_EVENTS, createProofApp } from './app.ts';
+export type * from './app.ts';

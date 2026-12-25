@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACTION_NAMES,
+  APP_EVENTS,
   MAX_COMMENT_LENGTH,
   MAX_ISSUES_FETCHED,
   VERSION,
@@ -10,6 +11,7 @@ import {
   createEventHandler,
   createGitHubActions,
   createGitHubCollectors,
+  createProofApp,
   issuesToFetch,
   parseCommand,
   readPermission,
@@ -44,4 +46,9 @@ test('exports the webhook event handler and permission reader', () => {
   assert.equal(typeof createEventHandler, 'function');
   assert.equal(typeof readPermission, 'function');
   assert.deepEqual(TRIAGE_ACTIONS, ['opened', 'synchronize', 'reopened', 'edited']);
+});
+
+test('exports the GitHub App entry', () => {
+  assert.equal(typeof createProofApp, 'function');
+  assert.deepEqual(APP_EVENTS, ['pull_request', 'issue_comment']);
 });
