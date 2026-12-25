@@ -5,7 +5,7 @@ import { createGitHubActions } from './act/actions.ts';
 import { createGitHubCollectors } from './collect/collectors.ts';
 import { createGitHubReader, type GitHubReaderOptions } from './collect/github.ts';
 import { readPermission } from './collect/permission.ts';
-import { createEventHandler, type HandleResult } from './handlers.ts';
+import { createEventHandler, type EventHandler, type HandleResult } from './handlers.ts';
 import { runPipeline } from './pipeline.ts';
 
 /** Options for {@link createProofApp}. */
@@ -65,31 +65,50 @@ async function handleDelivery(options: ProofAppOptions, context: WebhookContext)
     log.warn('delivery without an installation ignored');
     return ok(undefined);
   }
-  const rest: GitHubReaderOptions = {
+  const handle = createTokenHandler({
     http: options.http,
     token: options.tokens.tokenSource(installationId),
+    botLogin: options.botLogin,
+    log,
     ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
     ...(options.clock === undefined ? {} : { clock: options.clock }),
-  };
+    ...(options.checkRun === undefined ? {} : { checkRun: options.checkRun }),
+  });
+  const result = await handle(context.event);
+  options.onHandled?.(result);
+  return deliveryOutcome(result);
+}
+
+/** Options for {@link createTokenHandler}. */
+export interface TokenHandlerOptions extends GitHubReaderOptions {
+  readonly botLogin: string;
+  readonly log: Logger;
+  /** Create the neutral check run. Defaults to true. */
+  readonly checkRun?: boolean;
+}
+
+/**
+ * The event handler for one GitHub token: collectors, actions and the permission lookup all use
+ * it. The App uses an installation token per delivery; the GitHub Action uses `GITHUB_TOKEN`.
+ */
+export function createTokenHandler(options: TokenHandlerOptions): EventHandler {
+  const { botLogin, log, checkRun, ...rest } = options;
   const reader = createGitHubReader(rest);
-  const handle = createEventHandler({
-    botLogin: options.botLogin,
+  return createEventHandler({
+    botLogin,
     log,
     permission: (query) => readPermission(reader, { owner: query.owner, repo: query.repo }, query.login),
     triage: (target) => {
       const repo = { owner: target.owner, repo: target.repo };
       const collectors = createGitHubCollectors({ reader, repo, number: target.number, log });
-      const actions = createGitHubActions({ ...rest, botLogin: options.botLogin, log, ...(options.checkRun === undefined ? {} : { checkRun: options.checkRun }) });
+      const actions = createGitHubActions({ ...rest, botLogin, log, ...(checkRun === undefined ? {} : { checkRun }) });
       return runPipeline(collectors, actions);
     },
   });
-  const result = await handle(context.event);
-  options.onHandled?.(result);
-  return outcome(result);
 }
 
-/** Turns a delivery's outcome into the result forge-core expects: an error only when something failed. */
-function outcome(result: HandleResult): Result<void, string> {
+/** Turns a delivery's outcome into an error only when something failed; the error holds only PRoof's own words. */
+export function deliveryOutcome(result: HandleResult): Result<void, string> {
   if (result.status === 'failed') return err('permission lookup failed');
   if (result.status !== 'triaged') return ok(undefined);
   const run = result.result;
