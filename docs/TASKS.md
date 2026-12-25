@@ -154,7 +154,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: integration test with a signed fixture through the app server.
 
 ### PR-016 GitHub Action packaging
-- Status: review
+- Status: review (PR #36)
 - Size: M
 - Depends on: PR-015
 - Goal: `action.yml` and `src/action/main.ts` to run PRoof inside a repo's own workflow using `GITHUB_TOKEN`.
