@@ -240,7 +240,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for the eval case, a test change that also alters another literal or removes an assertion (no bonus), a different replacement in the test (no bonus), regex and template literals in JS/TS; `npm run eval` passes the launch bar, or PLAN names what still fails; PLAN's gap tables updated.
 
 ### PR-018a Before/after reproduction verdict
-- Status: review
+- Status: done (PR #37)
 - Size: M
 - Depends on: PR-017
 - Goal: `src/reproduce/verdict.ts`: given the PR-017 hints and two forge-core `Runner`s prepared on the base and head commits, run each command on both, and return `verified` (fails on base, passes on head), `not-verified` or `inconclusive` (timeout, start failure, different or missing command), which feeds the `reproVerified` score signal and a card check. Commands are untrusted: they run only through a runner the caller marks as isolating, with an empty environment, and never through the local process runner. Output is cut and escaped before it reaches the card. (Split from PR-018 so it does not wait for PR-015.)
