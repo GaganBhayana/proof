@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { err, ForgeError, ok } from 'forge-core';
 import type { RunOptions, RunOutput, Runner } from 'forge-core/sandbox';
 import { createLocalRunner } from 'forge-core/sandbox';
@@ -7,7 +10,7 @@ import type { ReproHints } from '../extract/repro.ts';
 import { renderCard } from '../card.ts';
 import { DEFAULT_POLICY, type Policy } from '../policy.ts';
 import { scoreChecks, signalChecks } from '../score.ts';
-import { DEFAULT_TIMEOUT_MS, markIsolated, MAX_OUTPUT_QUOTE, MAX_RUN_OUTPUT_BYTES, reproSignals, verifyRepro, type IsolatedRunner } from './verdict.ts';
+import { DEFAULT_TIMEOUT_MS, isLocalRunner, markIsolated, MAX_OUTPUT_QUOTE, MAX_RUN_OUTPUT_BYTES, reproSignals, verifyRepro, type IsolatedRunner } from './verdict.ts';
 
 type Reply = Partial<RunOutput> | 'start-error' | 'throw';
 
@@ -83,9 +86,10 @@ describe('verifyRepro', () => {
 
   it('is inconclusive with no command, and runs no failing-test names', async () => {
     const b = fakeRunner({});
-    const outcome = await verifyRepro({ hints: { commands: [], tests: [{ id: 'tests/test_x.py::test_y', framework: 'pytest', line: 1 }], truncated: false }, base: b.at('/b'), head: b.at('/h') });
+    const h = fakeRunner({});
+    const outcome = await verifyRepro({ hints: { commands: [], tests: [{ id: 'tests/test_x.py::test_y', framework: 'pytest', line: 1 }], truncated: false }, base: b.at('/b'), head: h.at('/h') });
     assert.deepEqual([outcome.verdict, outcome.reason], ['inconclusive', 'no repro command to run']);
-    assert.equal(b.calls.length, 0);
+    assert.equal(b.calls.length + h.calls.length, 0);
   });
 
   it('stops at the first verified command and is inconclusive when another run did not finish', async () => {
@@ -118,9 +122,35 @@ describe('verifyRepro', () => {
     assert.match(outcome.reason, /not marked as isolating/);
     assert.equal(unmarked.calls.length + marked.calls.length, 0);
     const local = createLocalRunner();
-    const refused = await verifyRepro({ hints: hints('touch pwned'), base: { runner: local, cwd: '/tmp' }, head: { runner: local, cwd: '/tmp' } });
+    const refused = await verifyRepro({ hints: hints('touch pwned'), base: { runner: local, cwd: '/tmp' }, head: marked.at('/h') });
     assert.match(refused.reason, /refused/);
     assert.throws(() => markIsolated(local, 'none' as 'vm'), TypeError);
+  });
+
+  it('never lets the local runner be marked, whatever its options', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'proof-repro-'));
+    try {
+      for (const local of [createLocalRunner(), createLocalRunner({ inheritEnv: ['PATH', 'HOME'] })]) {
+        assert.equal(isLocalRunner(local), true);
+        assert.throws(() => markIsolated(local, 'container'), /local process runner/);
+        const head = fakeRunner({});
+        const outcome = await verifyRepro({ hints: hints(`touch ${dir}/pwned; exit 1`), base: { runner: local, cwd: dir }, head: head.at('/h') });
+        assert.match(outcome.reason, /not marked as isolating/);
+        assert.equal(head.calls.length, 0);
+      }
+      assert.deepEqual(await readdir(dir), [], 'nothing ran on the host');
+      assert.equal(isLocalRunner(fakeRunner({}).runner), false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses one runner given as both base and head, so a run cannot leave a mark for the other', async () => {
+    // Shared state would let this fail on base and pass on head: a forged "verified".
+    const shared = fakeRunner({});
+    const outcome = await verifyRepro({ hints: hints('[ -f /tmp/m ] || { touch /tmp/m; exit 1; }'), base: shared.at('/work/base'), head: shared.at('/work/head') });
+    assert.deepEqual([outcome.verdict, outcome.reason], ['inconclusive', 'refused: base and head need separate runners']);
+    assert.equal(shared.calls.length, 0);
   });
 });
 

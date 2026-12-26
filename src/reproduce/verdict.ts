@@ -1,4 +1,4 @@
-import type { Runner, RunOutput } from 'forge-core/sandbox';
+import { createLocalRunner, type Runner, type RunOutput } from 'forge-core/sandbox';
 import type { ReproCommand, ReproHints } from '../extract/repro.ts';
 import { MAX_COMMAND_LENGTH } from '../extract/repro.ts';
 import type { ScoreSignals } from '../score.ts';
@@ -13,7 +13,12 @@ export type RunState = 'pass' | 'fail' | 'timeout' | 'killed' | 'missing-command
 /** Kinds of isolation a caller can vouch for. The local process runner is none of them. */
 export type Isolation = 'container' | 'vm' | 'actions';
 
-/** A runner the caller has marked as isolating, prepared on one commit's checkout. */
+/**
+ * A runner the caller has marked as isolating, prepared on one commit's checkout. Base and head
+ * need separate runners in separate sandboxes that share no writable state (no common
+ * filesystem, cache or service): otherwise a command can leave a mark on base and pass on head,
+ * forging `verified`.
+ */
 export interface IsolatedRunner {
   readonly runner: Runner;
   /** Working directory of the checkout inside the sandbox. */
@@ -62,15 +67,27 @@ export const MAX_OUTPUT_QUOTE = 160;
 
 const isolated = new WeakMap<Runner, Isolation>();
 const ISOLATIONS: ReadonlySet<string> = new Set(['container', 'vm', 'actions']);
+/** Source text of forge-core's local runner `run`, the same for every instance: forge-core gives that runner no other mark. */
+const LOCAL_RUN_SOURCE = createLocalRunner().run.toString();
+
+/** True when `runner` is forge-core's local process runner (not a wrapper around it). */
+export function isLocalRunner(runner: Runner): boolean {
+  return typeof runner.run === 'function' && runner.run.toString() === LOCAL_RUN_SOURCE;
+}
 
 /**
  * Marks `runner` as isolating, so {@link verifyRepro} may run untrusted repro commands on it.
  * Call it only for a runner whose commands cannot reach the host, its secrets or the network
- * beyond what the sandbox allows, such as a container or an Actions dispatch runner.
- * Never mark forge-core's `createLocalRunner`. Throws on an unknown kind (a programmer error).
+ * beyond what the sandbox allows, such as a container or an Actions dispatch runner, and that
+ * inherits no host environment: `verifyRepro` passes `env: {}`, but forge-core adds a run's
+ * `env` on top of the runner's own inherited variables, which this module cannot see.
+ * Throws a `TypeError` (a programmer error) on an unknown kind or for forge-core's
+ * `createLocalRunner`, which runs commands as host processes. A wrapper around the local runner
+ * cannot be detected: never write one.
  */
 export function markIsolated(runner: Runner, kind: Isolation): Runner {
   if (!ISOLATIONS.has(kind)) throw new TypeError('isolation must be container, vm or actions');
+  if (isLocalRunner(runner)) throw new TypeError('the local process runner does not isolate; it cannot be marked');
   isolated.set(runner, kind);
   return runner;
 }
@@ -85,15 +102,20 @@ export function isolationOf(runner: Runner): Isolation | undefined {
  * and decides: `verified` when a command fails on base and passes on head; `not-verified` when
  * every command ran and none did; `inconclusive` when a run timed out, was killed, could not
  * start or hit a missing command (exit 126/127), or there is no command to run. Commands run
- * through `sh -c` with an empty `env`, only on runners marked with {@link markIsolated}; an
- * unmarked runner is refused before anything runs. Failing test names are not run yet.
+ * through `sh -c` with no added `env`, only on runners marked with {@link markIsolated}; an
+ * unmarked runner, the local runner or one runner given as both base and head is refused before
+ * anything runs. Failing test names are not run yet.
  * Throws a `RangeError` for out-of-range caps (a programmer error).
  */
 export async function verifyRepro(options: VerifyReproOptions): Promise<ReproOutcome> {
   const maxCommands = cap(options.maxCommands, DEFAULT_MAX_COMMANDS, MAX_COMMANDS, 'maxCommands');
   const timeoutMs = cap(options.timeoutMs, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, 'timeoutMs');
-  if (isolationOf(options.base.runner) === undefined || isolationOf(options.head.runner) === undefined) {
+  const unmarked = (runner: Runner) => isolationOf(runner) === undefined || isLocalRunner(runner);
+  if (unmarked(options.base.runner) || unmarked(options.head.runner)) {
     return { verdict: 'inconclusive', reason: 'refused: the runner is not marked as isolating', runs: [] };
+  }
+  if (options.base.runner === options.head.runner) {
+    return { verdict: 'inconclusive', reason: 'refused: base and head need separate runners', runs: [] };
   }
   const commands = options.hints.commands.filter(runnable).slice(0, maxCommands);
   if (commands.length === 0) return { verdict: 'inconclusive', reason: 'no repro command to run', runs: [] };
