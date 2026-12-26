@@ -1,0 +1,36 @@
+name: PRoof
+description: Verified PR triage. Posts an evidence card, priority labels and a neutral check run on pull requests.
+author: Gagan Bhayana
+branding:
+  icon: check-circle
+  color: green
+inputs:
+  github-token:
+    description: Token for the GitHub API. Needs pull-requests, issues and checks write, and contents and statuses read.
+    required: false
+    default: ${{ github.token }}
+  bot-login:
+    description: Login the token comments as. Its comments never trigger a recheck, and it owns the card.
+    required: false
+    default: github-actions[bot]
+  check-run:
+    description: Set to "false" to skip the neutral check run.
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Install PRoof
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm install --omit=dev --no-audit --no-fund
+    - name: Run PRoof
+      shell: bash
+      env:
+        PROOF_TOKEN: ${{ inputs.github-token }}
+        PROOF_BOT_LOGIN: ${{ inputs.bot-login }}
+        PROOF_CHECK_RUN: ${{ inputs.check-run }}
+      run: node "$GITHUB_ACTION_PATH/src/action/main.ts"

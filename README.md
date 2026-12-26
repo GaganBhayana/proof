@@ -6,6 +6,10 @@ Verified PR triage for maintainers. PRoof checks whether a pull request does wha
 
 > Status: pre-alpha, built in public. Follow progress in [docs/TASKS.md](docs/TASKS.md); the full plan is in [docs/PLAN.md](docs/PLAN.md).
 
+## Use it in a workflow
+
+PRoof can run as a GitHub Action with the job's `GITHUB_TOKEN`: see [docs/github-action.md](docs/github-action.md) for the workflow and inputs.
+
 ## Development
 
 Requires Node 22.18 or newer. No build step is needed for development: Node runs the TypeScript sources directly.
