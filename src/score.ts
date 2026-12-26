@@ -23,6 +23,8 @@ export interface ScoreSignals {
   readonly ci?: CiState;
   /** True when the repro fails on the base commit and passes on the head commit. */
   readonly reproVerified?: boolean;
+  /** Runs behind `reproVerified`, from `reproSignals`. Shown on the `reproduce` check; quotes are escaped by the card. */
+  readonly reproEvidence?: readonly Evidence[];
   /** Results of `evaluateRules`. Their points are replaced by `weights.ruleViolation` (`weights.buildOutput` for committed build output). */
   readonly rules?: readonly CheckResult[];
   /** Agents named in commit trailers. Informational: never scored. */
@@ -132,7 +134,7 @@ export function signalChecks(signals: ScoreSignals, policy: Policy = DEFAULT_POL
   }
   if (on.reproduce && signals.reproVerified !== undefined) {
     const verified = signals.reproVerified;
-    add('reproduce', verified, verified ? w.reproVerified : 0, verified ? 'Repro fails before the change and passes after' : 'Repro not verified');
+    add('reproduce', verified, verified ? w.reproVerified : 0, verified ? 'Repro fails before the change and passes after' : 'Repro not verified', signals.reproEvidence);
   }
   if (on.rules && signals.rules) {
     for (const rule of signals.rules) out.push({ ...rule, points: rule.passed ? 0 : rule.id === BUILD_OUTPUT_ID ? w.buildOutput : w.ruleViolation });
