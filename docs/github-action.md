@@ -26,6 +26,7 @@ permissions:
   pull-requests: write
   issues: write
   checks: write
+  statuses: read
 concurrency:
   group: proof-${{ github.event.pull_request.number || github.event.issue.number }}
   cancel-in-progress: false
@@ -46,7 +47,7 @@ job a read-only token, so posting the card fails and the step exits 1.
 
 | Input | Default | What it does |
 | --- | --- | --- |
-| `github-token` | `${{ github.token }}` | Token for the GitHub API. It needs the permissions in the workflow above. |
+| `github-token` | `${{ github.token }}` | Token for the GitHub API. It needs the permissions in the workflow above: `contents`, `statuses` read (CI status of the head commit) and `pull-requests`, `issues`, `checks` write. Leave any of them out and the step fails with a 403. |
 | `bot-login` | `github-actions[bot]` | The login the token comments as. PRoof finds its own card by this login, and comments by it never trigger a recheck. Set it when you pass a GitHub App or bot token. |
 | `check-run` | `true` | Set to `false` to skip the neutral check run. |
 

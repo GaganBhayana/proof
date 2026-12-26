@@ -156,4 +156,31 @@ describe('action entry', () => {
     assert.match(docs, /uses: GaganBhayana\/proof@/);
     for (const input of inputs) assert.ok(docs.includes(`\`${input}\``), `docs mention ${input}`);
   });
+
+  it('the docs workflow grants every scope the collectors and actions need', async () => {
+    const root = new URL('../../', import.meta.url);
+    const docs = await readFile(new URL('docs/github-action.md', root), 'utf8');
+    const start = docs.indexOf('\npermissions:\n');
+    assert.ok(start >= 0, 'docs workflow has a permissions block');
+    const block = docs.slice(start + '\npermissions:\n'.length).split('\n');
+    const granted = Object.fromEntries(block.slice(0, block.findIndex((l) => !l.startsWith('  '))).map((l) => l.trim().split(/:\s*/)));
+    // An explicit block sets every unlisted scope to none. What each scope is for:
+    assert.deepEqual(granted, {
+      contents: 'read', // CONTRIBUTING.md, PR template, .gitignore, .proof.yml
+      'pull-requests': 'write', // the PR, its files and commits
+      issues: 'write', // linked issues, the card comment, priority labels
+      checks: 'write', // head check runs, the neutral check run
+      statuses: 'read', // combined commit status of the head SHA
+    });
+    const action = await readFile(new URL('action.yml', root), 'utf8');
+    for (const scope of Object.keys(granted)) assert.ok(action.includes(scope), `action.yml github-token description names ${scope}`);
+  });
+
+  it('exits 1 when the token cannot read commit statuses', async () => {
+    const forbidden = jsonResponse(403, { message: 'Resource not accessible by integration' });
+    const sha = (pullRequestEvent('opened') as { pull_request: { head: { sha: string } } }).pull_request.head.sha;
+    const { result, http } = await run('pull_request', pullRequestEvent('opened'), { overrides: { [`/repos/acme/widgets/commits/${sha}/status`]: forbidden } });
+    assert.deepEqual([result.exitCode, result.message], [1, 'collector pr failed']);
+    assert.equal(posted(http, `${ISSUE}/comments`), false);
+  });
 });

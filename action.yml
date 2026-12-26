@@ -6,7 +6,7 @@ branding:
   color: green
 inputs:
   github-token:
-    description: Token for the GitHub API. Needs pull-requests, issues and checks write and contents read.
+    description: Token for the GitHub API. Needs pull-requests, issues and checks write, and contents and statuses read.
     required: false
     default: ${{ github.token }}
   bot-login:
