@@ -18,6 +18,8 @@ import {
   parseCommand,
   readPermission,
   runPipeline,
+  summarisePr,
+  DEFAULT_MAX_USD,
   triagePr,
 } from './index.ts';
 
@@ -55,4 +57,9 @@ test('exports the webhook event handler and permission reader', () => {
 test('exports the GitHub App entry', () => {
   assert.equal(typeof createProofApp, 'function');
   assert.deepEqual(APP_EVENTS, ['pull_request', 'issue_comment']);
+});
+
+test('exports the AI summary', () => {
+  assert.equal(typeof summarisePr, 'function');
+  assert.equal(DEFAULT_MAX_USD, 0.2);
 });
