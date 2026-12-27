@@ -1,4 +1,4 @@
-import { asUntrustedData, BudgetLedger, extractJson, UNTRUSTED_DATA_SYSTEM_NOTE, withBudget } from 'forge-core/llm';
+import { asUntrustedData, BudgetLedger, extractJson, neutraliseUntrusted, UNTRUSTED_DATA_SYSTEM_NOTE, withBudget } from 'forge-core/llm';
 import type { CompletionRequest, LlmProvider, Pricing } from 'forge-core/llm';
 import { array, number, object, parse, string } from 'forge-core/schema';
 import { DEFAULT_POLICY, type Policy } from '../policy.ts';
@@ -12,7 +12,7 @@ export interface SummaryEvidence {
   readonly line: number;
   /** True when the quote is on a removed line. */
   readonly removed: boolean;
-  /** The quote as the model gave it, trimmed. Untrusted. */
+  /** The quote as the model gave it, trimmed; it may be the neutralised form the model saw. Untrusted. */
   readonly quote: string;
 }
 
@@ -22,9 +22,12 @@ export interface ChangeSummary {
   readonly doesWhat: string;
   /** How the PR's description compares with what the diff does. */
   readonly claimsVsReality: string;
-  /** Quotes found in the named file's patch. */
+  /** Quotes found in the named file's patch, at most {@link MAX_SUMMARY_EVIDENCE}, each line once. */
   readonly evidence: readonly SummaryEvidence[];
-  /** Quotes the model gave that are not in the named file's patch, and so were left out. */
+  /**
+   * Quotes the model gave that are not in the named file's patch, and so were left out. Valid
+   * quotes past {@link MAX_SUMMARY_EVIDENCE} and repeats are left out without being counted here.
+   */
   readonly droppedQuotes: number;
 }
 
@@ -68,9 +71,12 @@ export const SUMMARY_MAX_OUTPUT_TOKENS = 1_024;
 /** Characters of the PR title and body put in the prompt. */
 export const MAX_TITLE_CHARS = 300;
 export const MAX_BODY_CHARS = 6_000;
-/** Characters of one file's patch, and of all patches together, put in the prompt. */
+/** Characters of one file's patch, and of all patches with their `file:` lines, put in the prompt. */
 export const MAX_PATCH_CHARS = 6_000;
 export const MAX_PATCHES_CHARS = 24_000;
+/** Characters of one path in the prompt, and of the list of files whose patches are left out. */
+export const MAX_PROMPT_PATH_CHARS = 300;
+export const MAX_LISTED_PATHS_CHARS = 4_000;
 /** Most files whose patches go into the prompt; later ones are named only. */
 export const MAX_PROMPT_FILES = 30;
 /** Limits on the answer. */
@@ -147,25 +153,34 @@ export async function summarisePr(pr: PrSnapshot, options: SummariseOptions): Pr
   }
 
   const kept: SummaryEvidence[] = [];
+  const seen = new Set<string>();
   let dropped = 0;
   for (const item of answer.value.evidence) {
-    const found = kept.length < MAX_SUMMARY_EVIDENCE ? locateQuote(pr.files, item.file, item.quote) : undefined;
-    if (found) kept.push(found);
-    else dropped += 1;
+    const found = locateQuote(pr.files, item.file, item.quote, item.line);
+    if (!found) {
+      dropped += 1;
+      continue;
+    }
+    const key = JSON.stringify([found.file, found.line, found.removed, found.quote]);
+    if (kept.length >= MAX_SUMMARY_EVIDENCE || seen.has(key)) continue;
+    seen.add(key);
+    kept.push(found);
   }
-  const summary: ChangeSummary = {
-    doesWhat: answer.value.doesWhat.trim(),
-    claimsVsReality: answer.value.claimsVsReality.trim(),
-    evidence: kept,
-    droppedQuotes: dropped,
-  };
+  const doesWhat = answer.value.doesWhat.trim();
+  const claimsVsReality = answer.value.claimsVsReality.trim();
+  for (const [key, value] of [['doesWhat', doesWhat], ['claimsVsReality', claimsVsReality]] as const) {
+    if (value === '') return { status: 'failed', reason: 'invalid-answer', message: `the answer's ${key} is blank` };
+  }
+  const summary: ChangeSummary = { doesWhat, claimsVsReality, evidence: kept, droppedQuotes: dropped };
   return { status: 'ok', summary, model: completion.value.model, costUsd: completion.value.costUsd };
 }
 
 /**
  * The completion request for a PR: fixed instructions in the system prompt, and the title, body
  * and each patch as separately fenced untrusted data in one user message. Files past
- * {@link MAX_PROMPT_FILES} or the patch budget are listed by path inside a fenced block.
+ * {@link MAX_PROMPT_FILES} or the patch budget are listed by path inside a fenced block, up to
+ * {@link MAX_LISTED_PATHS_CHARS}. Every part has a fixed cap, so the largest prompt still fits the
+ * default ledger even when every character counts as a token.
  */
 export function buildSummaryRequest(pr: PrSnapshot, nonce?: string): CompletionRequest {
   const fence = (label: string, text: string): string => asUntrustedData(label, text, nonce === undefined ? {} : { nonce });
@@ -179,16 +194,17 @@ export function buildSummaryRequest(pr: PrSnapshot, nonce?: string): CompletionR
   const unlisted: string[] = [];
   for (const file of pr.files) {
     const patch = file.patch ?? '';
-    if (patch === '' || budget <= 0 || fenced >= MAX_PROMPT_FILES) {
+    const header = `file: ${cut(file.path, MAX_PROMPT_PATH_CHARS, '…')}\n`;
+    if (patch === '' || budget - header.length <= 0 || fenced >= MAX_PROMPT_FILES) {
       unlisted.push(file.path);
       continue;
     }
-    const text = cut(patch, Math.min(MAX_PATCH_CHARS, budget));
-    budget -= text.length;
+    const text = cut(patch, Math.min(MAX_PATCH_CHARS, budget - header.length));
+    budget -= header.length + text.length;
     fenced += 1;
-    parts.push(fence('patch', `file: ${file.path}\n${text}`));
+    parts.push(fence('patch', `${header}${text}`));
   }
-  if (unlisted.length > 0) parts.push(fence('files-without-patch', unlisted.slice(0, 200).join('\n')));
+  if (unlisted.length > 0) parts.push(fence('files-without-patch', listPaths(unlisted)));
   return { system: SYSTEM, messages: [{ role: 'user', content: parts.join('\n\n') }], maxTokens: SUMMARY_MAX_OUTPUT_TOKENS, json: true };
 }
 
@@ -230,25 +246,43 @@ export function diffLines(patch: string): DiffLine[] {
 /**
  * Finds `quote` on one line of `file`'s patch and returns it with the line from the diff, or
  * `undefined` when the file is not in the PR, has no patch, or no line contains the quote.
- * Surrounding whitespace is ignored; a quote spanning lines never matches.
+ * Surrounding whitespace is ignored; a quote spanning lines never matches. Paths and lines also
+ * match in the neutralised form the model was shown (see forge-core's `neutraliseUntrusted`:
+ * invisible characters dropped, NFKC). When the quote is on several lines, the one numbered
+ * `near` (the model's line, on the quote's side) wins; otherwise an added line, then context,
+ * then removed, so the number points at the new code when it can.
  */
-export function locateQuote(files: readonly PrFile[], file: string, quote: string): SummaryEvidence | undefined {
+export function locateQuote(files: readonly PrFile[], file: string, quote: string, near?: number): SummaryEvidence | undefined {
   const wanted = quote.trim();
-  if (wanted.includes('\n') || wanted.replace(/\s/g, '').length < MIN_QUOTE_CHARS) return undefined;
-  const changed = files.find((candidate) => candidate.path === file);
+  const plain = neutraliseUntrusted(wanted);
+  if (/[\n\r]/.test(wanted) || plain.replace(/\s/g, '').length < MIN_QUOTE_CHARS) return undefined;
+  const changed = files.find((candidate) => candidate.path === file) ?? files.find((candidate) => neutraliseUntrusted(candidate.path) === neutraliseUntrusted(file));
   if (!changed || changed.patch === undefined) return undefined;
-  const lines = diffLines(changed.patch);
-  // Prefer an added line, then context, then removed, so the line number points at the new code when it can.
-  for (const kind of ['added', 'context', 'removed'] as const) {
-    const hit = lines.find((line) => line.kind === kind && line.text.includes(wanted));
-    if (hit) return { file: changed.path, line: kind === 'removed' ? hit.oldLine : hit.newLine, removed: kind === 'removed', quote: wanted };
+  const numbered = (line: DiffLine): number => (line.kind === 'removed' ? line.oldLine : line.newLine);
+  const hits = diffLines(changed.patch).filter((line) => line.text.includes(wanted) || neutraliseUntrusted(line.text).includes(plain));
+  const order = ['added', 'context', 'removed'] as const;
+  const hit = hits.find((line) => numbered(line) === near) ?? order.map((kind) => hits.find((line) => line.kind === kind)).find((line) => line !== undefined);
+  if (!hit) return undefined;
+  return { file: changed.path, line: numbered(hit), removed: hit.kind === 'removed', quote: wanted };
+}
+
+/** The paths of files left out of the prompt, each cut, one per line, up to {@link MAX_LISTED_PATHS_CHARS}. */
+function listPaths(paths: readonly string[]): string {
+  const out: string[] = [];
+  let used = 0;
+  for (const path of paths) {
+    const line = cut(path, MAX_PROMPT_PATH_CHARS, '…');
+    if (used + line.length + 1 > MAX_LISTED_PATHS_CHARS) break;
+    out.push(line);
+    used += line.length + 1;
   }
-  return undefined;
+  const more = paths.length - out.length;
+  return more > 0 ? `${out.join('\n')}\nand ${more} more files` : out.join('\n');
 }
 
 /** Cuts text to `max` UTF-16 units without leaving half a surrogate pair, marking the cut. */
-function cut(text: string, max: number): string {
+function cut(text: string, max: number, mark = '\n[cut by PRoof]'): string {
   if (text.length <= max) return text;
   const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
-  return `${text.slice(0, end)}\n[cut by PRoof]`;
+  return `${text.slice(0, end)}${mark}`;
 }

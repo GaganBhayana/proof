@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ForgeError } from 'forge-core';
-import { BudgetLedger, FakeLlmProvider } from 'forge-core/llm';
+import { BudgetLedger, estimateInputTokens, FakeLlmProvider } from 'forge-core/llm';
 import { renderCard } from '../card.ts';
 import { DEFAULT_POLICY, parsePolicy } from '../policy.ts';
 import { scoreChecks } from '../score.ts';
@@ -9,9 +9,11 @@ import { triagePr } from '../pipeline.ts';
 import { makeFile, makeIssue, makePr } from '../../test/fixtures/pr.ts';
 import {
   buildSummaryRequest,
+  DEFAULT_MAX_TOKENS,
   DEFAULT_MAX_USD,
   diffLines,
   locateQuote,
+  MAX_LISTED_PATHS_CHARS,
   MAX_PATCH_CHARS,
   MAX_PROMPT_FILES,
   MAX_SUMMARY_EVIDENCE,
@@ -99,13 +101,45 @@ describe('summarisePr', () => {
     assert.equal(outcome.summary.droppedQuotes, 4);
   });
 
-  it(`keeps at most ${MAX_SUMMARY_EVIDENCE} quotes and counts the rest as dropped`, async () => {
-    const evidence = Array.from({ length: MAX_SUMMARY_EVIDENCE + 3 }, () => VALID.evidence[0]);
-    const outcome = await summarisePr(pr, { provider: new FakeLlmProvider([JSON.stringify({ ...VALID, evidence })]) });
+  it(`keeps at most ${MAX_SUMMARY_EVIDENCE} quotes and does not count valid ones past the cap as dropped`, async () => {
+    const count = MAX_SUMMARY_EVIDENCE + 3;
+    const lines = Array.from({ length: count }, (_, i) => `const value${i} = compute(${i});`);
+    const many = makePr({ files: [makeFile('a.ts', { patch: `@@ -0,0 +1,${count} @@\n${lines.map((l) => `+${l}`).join('\n')}` })] });
+    const evidence = [...lines.map((quote, i) => ({ file: 'a.ts', line: i + 1, quote })), { file: 'a.ts', line: 1, quote: 'notInTheDiff();' }];
+    const outcome = await summarisePr(many, { provider: new FakeLlmProvider([JSON.stringify({ ...VALID, evidence })]) });
     assert.equal(outcome.status, 'ok');
     if (outcome.status !== 'ok') return;
     assert.equal(outcome.summary.evidence.length, MAX_SUMMARY_EVIDENCE);
-    assert.equal(outcome.summary.droppedQuotes, 3);
+    assert.equal(outcome.summary.droppedQuotes, 1, 'only the quote that is not in the diff');
+  });
+
+  it('keeps a repeated quote once', async () => {
+    const evidence = [VALID.evidence[0], VALID.evidence[0], { ...VALID.evidence[0]!, quote: ` ${VALID.evidence[0]!.quote} ` }];
+    const outcome = await summarisePr(pr, { provider: new FakeLlmProvider([JSON.stringify({ ...VALID, evidence })]) });
+    assert.equal(outcome.status, 'ok');
+    if (outcome.status !== 'ok') return;
+    assert.equal(outcome.summary.evidence.length, 1);
+    assert.equal(outcome.summary.droppedQuotes, 0);
+  });
+
+  it('reports an answer whose summary fields are blank as invalid', async () => {
+    for (const blank of [{ doesWhat: '   ' }, { claimsVsReality: '\n\t' }]) {
+      const outcome = await summarisePr(pr, { provider: new FakeLlmProvider([JSON.stringify({ ...VALID, ...blank })]) });
+      assert.equal(outcome.status, 'failed');
+      if (outcome.status !== 'failed') continue;
+      assert.equal(outcome.reason, 'invalid-answer');
+      assert.match(outcome.message, new RegExp(Object.keys(blank)[0]!));
+    }
+  });
+
+  it('gets a summary for the largest PR text the caps allow under the default ledger', async () => {
+    const wide = (n: number) => '目'.repeat(n);
+    const files = Array.from({ length: 230 }, (_, i) => makeFile(`${wide(400)}/${i}.ts`, i < 40 ? { patch: `@@ -1 +1 @@\n+${wide(MAX_PATCH_CHARS + 10)}` } : {}));
+    const huge = makePr({ title: wide(1_000), body: wide(20_000), files });
+    const request = buildSummaryRequest(huge);
+    assert.ok(estimateInputTokens(request) + request.maxTokens <= DEFAULT_MAX_TOKENS, `needs ${estimateInputTokens(request) + request.maxTokens} tokens`);
+    const outcome = await summarisePr(huge, { provider: new FakeLlmProvider([JSON.stringify({ ...VALID, evidence: [] })]) });
+    assert.equal(outcome.status, 'ok');
   });
 
   it('refuses a call that could pass the budget before reaching the provider', async () => {
@@ -197,6 +231,10 @@ describe('buildSummaryRequest', () => {
     const big = buildSummaryRequest(makePr({ files: [...files, makeFile('img.png')] }), '0123456789ab').messages[0]!.content;
     assert.match(big, /\[cut by PRoof\]/);
     assert.match(big, /label="files-without-patch">[^]*img\.png/);
+    const longPaths = Array.from({ length: 300 }, (_, i) => makeFile(`${'d/'.repeat(400)}${i}.ts`));
+    const listed = buildSummaryRequest(makePr({ files: [makeFile('a.ts', { patch: '@@ -1 +1 @@\n+x' }), ...longPaths] }), '0123456789ab').messages[0]!.content;
+    assert.ok(listed.length < MAX_LISTED_PATHS_CHARS + 2_000, `prompt is ${listed.length} characters`);
+    assert.match(listed, /and \d+ more files/);
     assert.ok(big.length < 40_000, `prompt is ${big.length} characters`);
   });
 });
@@ -223,6 +261,29 @@ describe('locateQuote and diffLines', () => {
     assert.deepEqual(locateQuote(files, 'src/config.ts', ' return JSON.parse(text); '), { file: 'src/config.ts', line: 12, removed: false, quote: 'return JSON.parse(text);' });
     const removedOnly = [makeFile('a.ts', { patch: '@@ -5,2 +5,1 @@\n-legacyCall();\n keep();' })];
     assert.deepEqual(locateQuote(removedOnly, 'a.ts', 'legacyCall()'), { file: 'a.ts', line: 5, removed: true, quote: 'legacyCall()' });
+  });
+
+  it('uses the line the model named when the quote is on several lines', () => {
+    const twice = [makeFile('c.ts', { patch: '@@ -0,0 +1,8 @@\n+function a() {\n+  return null;\n+}\n+\n+\n+function b() {\n+  return null;\n+}' })];
+    assert.equal(locateQuote(twice, 'c.ts', 'return null;', 7)?.line, 7);
+    assert.equal(locateQuote(twice, 'c.ts', 'return null;', 2)?.line, 2);
+    assert.equal(locateQuote(twice, 'c.ts', 'return null;', 40)?.line, 2, 'a line that does not match falls back to the first');
+    assert.equal(locateQuote(twice, 'c.ts', 'return null;')?.line, 2);
+    // The named line is matched on the side the quote is on.
+    const moved = [makeFile('m.ts', { patch: '@@ -3,3 +3,3 @@\n-legacyCall();\n keep();\n+legacyCall();' })];
+    assert.deepEqual(locateQuote(moved, 'm.ts', 'legacyCall();', 3), { file: 'm.ts', line: 3, removed: true, quote: 'legacyCall();' });
+    assert.deepEqual(locateQuote(moved, 'm.ts', 'legacyCall();', 4), { file: 'm.ts', line: 4, removed: false, quote: 'legacyCall();' });
+  });
+
+  it('matches quotes and paths as the model saw them after neutralising', () => {
+    const hidden = [makeFile('src/ａdmin\u200b.ts', { patch: '@@ -0,0 +1,2 @@\n+if (isAdmin\u200b(user)) grant();\n+const ｔotal = 1;' })];
+    const seen = buildSummaryRequest(makePr({ files: hidden }), '0123456789ab').messages[0]!.content;
+    assert.match(seen, /file: src\/admin\.ts\n@@/, 'the model is shown the neutralised path');
+    assert.match(seen, /\+if \(isAdmin\(user\)\) grant\(\);/);
+    assert.deepEqual(locateQuote(hidden, 'src/admin.ts', 'if (isAdmin(user)) grant();'), { file: 'src/ａdmin\u200b.ts', line: 1, removed: false, quote: 'if (isAdmin(user)) grant();' });
+    assert.equal(locateQuote(hidden, 'src/admin.ts', 'const total = 1;')?.line, 2);
+    assert.equal(locateQuote(hidden, 'src/ａdmin\u200b.ts', 'const ｔotal = 1;')?.line, 2, 'the raw text still matches');
+    assert.equal(locateQuote(hidden, 'src/admin.ts', 'grantAll();'), undefined, 'still has to be on a diff line');
   });
 
   it('rejects quotes that span lines, are too short or are outside the patch', () => {
