@@ -247,7 +247,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with a fake `Runner` for each verdict, the command and time caps, a non-isolating runner refused, hostile output escaped in the card, and no `reproduce` line when the check is off.
 
 ### PR-019a AI change summary: prompt, validation and card section
-- Status: todo
+- Status: done (PR #38)
 - Size: M
 - Depends on: PR-010
 - Goal: `src/summarise/summary.ts`: build a prompt from the title, body and patches, all wrapped with forge-core's `asUntrustedData`, call an injected `LlmProvider` under a budget ledger (default $0.20 per PR), parse `{ doesWhat, claimsVsReality, evidence: [{file, line, quote}] }`, validate it with forge-core's schema, drop quotes that are not in the named file's patch, and render an informational card section that never changes the score. (Split from PR-019; works with forge-core v0.1.0.)
