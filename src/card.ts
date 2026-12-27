@@ -1,5 +1,6 @@
 import { CHECK_NAMES, DEFAULT_POLICY, type CheckName, type Policy, type Priority } from './policy.ts';
 import { BASE_SCORE, type Score } from './score.ts';
+import type { ChangeSummary } from './summarise/summary.ts';
 import type { CheckResult, Evidence } from './types.ts';
 
 /** Hidden first line of every card, used to find and update the sticky comment. */
@@ -8,6 +9,8 @@ export const CARD_MARKER = '<!-- proof:card -->';
 export const MAX_EVIDENCE_PER_CHECK = 5;
 /** Messages and notes are cut to this many characters. */
 export const MAX_TEXT_LENGTH = 300;
+/** Each AI summary paragraph is cut to this many characters. */
+export const MAX_SUMMARY_TEXT_LENGTH = 600;
 /** Quotes and file paths are cut to this many characters. */
 export const MAX_CODE_LENGTH = 120;
 /** Where the scoring model is documented. */
@@ -21,6 +24,11 @@ export interface CardInput {
   readonly policy?: Policy;
   /** Head commit the card describes; shown in the footer when it is a hex SHA. */
   readonly headSha?: string;
+  /**
+   * An AI change summary from `summarisePr`, shown as an informational section when the policy's
+   * `summary` check is on. It never changes the score.
+   */
+  readonly summary?: ChangeSummary;
 }
 
 const BADGES: Readonly<Record<Priority, { readonly icon: string; readonly label: string; readonly summary: string }>> = {
@@ -36,8 +44,8 @@ const BADGES: Readonly<Record<Priority, { readonly icon: string; readonly label:
 /**
  * Renders the sticky evidence card as GitHub Markdown: the {@link CARD_MARKER}, a priority
  * badge line, the score with its breakdown table, per-check details with evidence, notes from
- * informational checks (such as `provenance`, which never count toward the score), and
- * "what would raise this score" tips for the contributor.
+ * informational checks (such as `provenance`, which never count toward the score), an optional
+ * AI change summary (also informational), and "what would raise this score" tips for the contributor.
  *
  * Every message, note, file path and quote is treated as untrusted PR content and escaped
  * (see {@link escapeText} and {@link codeSpan}), so it cannot add HTML, links, images,
@@ -55,6 +63,7 @@ export function renderCard(input: CardInput): string {
     breakdownTable(score),
     detailsSection(shown),
     notesSection(input.checks, policy),
+    summarySection(input.summary, policy),
     tipsSection(shown, policy),
     footer(input.headSha),
   ];
@@ -112,6 +121,32 @@ function notesSection(checks: readonly CheckResult[], policy: Policy): string {
     return [`- ℹ️ **${escapeText(check.id)}**: ${escapeText(check.message)}`, ...shown].join('\n');
   });
   return ['#### Notes', '', ...items].join('\n');
+}
+
+/**
+ * The AI change summary, when given and the policy's `summary` check is on. Model output is
+ * untrusted like PR text, so every part is escaped; evidence keeps the line found in the diff.
+ */
+function summarySection(summary: ChangeSummary | undefined, policy: Policy): string {
+  if (summary === undefined || !policy.checks.summary) return '';
+  const lines = [
+    '#### AI summary (informational)',
+    '',
+    `- **What it does:** ${escapeText(summary.doesWhat, MAX_SUMMARY_TEXT_LENGTH)}`,
+    `- **Description vs. diff:** ${escapeText(summary.claimsVsReality, MAX_SUMMARY_TEXT_LENGTH)}`,
+  ];
+  const shown = summary.evidence.slice(0, MAX_EVIDENCE_PER_CHECK);
+  for (const e of shown) {
+    lines.push(`  - ${e.removed ? 'removed from' : 'in'} ${codeSpan(e.file)} line ${e.line}: ${codeSpan(e.quote)}`);
+  }
+  const hidden = summary.evidence.length - shown.length;
+  if (hidden > 0) lines.push(`  - and ${hidden} more`);
+  if (summary.droppedQuotes > 0) {
+    const n = summary.droppedQuotes;
+    lines.push(`  - ${n} ${n === 1 ? 'quote was' : 'quotes were'} left out: not found in the diff`);
+  }
+  lines.push('', '<sub>Written by a model from the PR text and diff. It can be wrong and never changes the score.</sub>');
+  return lines.join('\n');
 }
 
 /** False when the check's id prefix names a check the policy turns off. */
