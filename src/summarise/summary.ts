@@ -1,6 +1,8 @@
-import { asUntrustedData, BudgetLedger, extractJson, neutraliseUntrusted, UNTRUSTED_DATA_SYSTEM_NOTE, withBudget } from 'forge-core/llm';
+import type { ForgeError } from 'forge-core';
+import { asUntrustedData, BudgetLedger, completeJson, neutraliseUntrusted, UNTRUSTED_DATA_SYSTEM_NOTE, withBudget } from 'forge-core/llm';
+import type { JsonOutputIssue } from 'forge-core/llm';
 import type { CompletionRequest, LlmProvider, Pricing } from 'forge-core/llm';
-import { array, number, object, parse, string } from 'forge-core/schema';
+import { array, number, object, string } from 'forge-core/schema';
 import { DEFAULT_POLICY, type Policy } from '../policy.ts';
 import type { PrFile, PrSnapshot } from '../types.ts';
 
@@ -36,11 +38,12 @@ export type SummaryFailure = 'budget' | 'provider' | 'invalid-answer';
 
 /**
  * Outcome of {@link summarisePr}. `off` when the policy turns the `summary` check off (no call is
- * made); `skipped` when the PR has no patch text to summarise. A failure's `message` may hold
- * provider text, so treat it as untrusted.
+ * made); `skipped` when the PR has no patch text to summarise. `attempts` counts the requests
+ * sent, repairs included, and `costUsd` sums them. A failure's `message` may hold provider text,
+ * so treat it as untrusted.
  */
 export type SummaryOutcome =
-  | { readonly status: 'ok'; readonly summary: ChangeSummary; readonly model: string; readonly costUsd: number }
+  | { readonly status: 'ok'; readonly summary: ChangeSummary; readonly model: string; readonly attempts: number; readonly costUsd: number }
   | { readonly status: 'off' }
   | { readonly status: 'skipped'; readonly reason: 'no-patches' }
   | { readonly status: 'failed'; readonly reason: SummaryFailure; readonly message: string };
@@ -58,14 +61,27 @@ export interface SummariseOptions {
   readonly ledger?: BudgetLedger;
   /** Prices of the model, so the default ledger refuses a call whose worst case could pass the dollar cap. */
   readonly pricing?: Pricing;
+  /**
+   * Repair turns after an answer that is not valid JSON of the summary shape, 0–10. Defaults to
+   * {@link DEFAULT_SUMMARY_REPAIRS}. Each one is a full request, charged to the same ledger.
+   */
+  readonly maxRepairs?: number;
   /** Fence id for `asUntrustedData`. Only for tests; random by default. */
   readonly nonce?: string;
 }
+
+/**
+ * Asks for a summary of one PR under the given policy; the pipeline calls it after the checks.
+ * {@link createSummariser} builds one from a provider config; tests pass their own.
+ */
+export type Summariser = (pr: PrSnapshot, policy: Policy) => Promise<SummaryOutcome>;
 
 /** Default spend cap per PR, in US dollars (PLAN: cost). */
 export const DEFAULT_MAX_USD = 0.2;
 /** Default token cap per PR for the default ledger, input and output together. */
 export const DEFAULT_MAX_TOKENS = 40_000;
+/** Repair turns after an invalid answer, by default. */
+export const DEFAULT_SUMMARY_REPAIRS = 1;
 /** Output tokens asked for. */
 export const SUMMARY_MAX_OUTPUT_TOKENS = 1_024;
 /** Characters of the PR title and body put in the prompt. */
@@ -86,9 +102,12 @@ export const MAX_SUMMARY_EVIDENCE = 8;
 /** Quotes shorter than this many non-space characters are too vague to check, so they are dropped. */
 export const MIN_QUOTE_CHARS = 4;
 
+/** Text with at least one character that is not white space (linear: `\s*` then one `\S`). */
+const NOT_BLANK = /\s*\S[\s\S]*/;
+
 const ANSWER = object({
-  doesWhat: string({ min: 1, max: MAX_SUMMARY_CHARS }),
-  claimsVsReality: string({ min: 1, max: MAX_SUMMARY_CHARS }),
+  doesWhat: string({ min: 1, max: MAX_SUMMARY_CHARS, pattern: NOT_BLANK }),
+  claimsVsReality: string({ min: 1, max: MAX_SUMMARY_CHARS, pattern: NOT_BLANK }),
   evidence: array(
     object({
       file: string({ min: 1, max: 500 }),
@@ -117,11 +136,15 @@ const SYSTEM = [
  * The title, body and patches are each wrapped with forge-core's `asUntrustedData` in the user
  * message, never the system prompt, and cut to fixed sizes. The call goes through a budget ledger
  * (default {@link DEFAULT_MAX_USD} per PR), so a refused call never reaches the provider. The answer
- * is read with `extractJson` and checked against a schema; evidence is kept only when its quote is
- * on a line of the named file's patch, and its line number is taken from the diff. Expected failures
- * (budget, provider error, an answer that is not valid) come back as a `failed` outcome.
+ * is read and checked against a schema by forge-core's `completeJson`, which asks again, up to
+ * `maxRepairs` times, when it does not parse or validate (the rejected answer goes back fenced as
+ * untrusted data); a repair the ledger cannot afford is a `budget` failure. Evidence is kept only
+ * when its quote is on a line of the named file's patch, and its line number is taken from the
+ * diff. Expected failures (budget, provider error, no valid answer) come back as a `failed` outcome;
+ * a `maxRepairs` outside 0–10 throws a `RangeError`.
  */
 export async function summarisePr(pr: PrSnapshot, options: SummariseOptions): Promise<SummaryOutcome> {
+  const maxRepairs = checkMaxRepairs(options.maxRepairs);
   const policy = options.policy ?? DEFAULT_POLICY;
   if (!policy.checks.summary) return { status: 'off' };
   if (!pr.files.some((file) => (file.patch ?? '') !== '')) return { status: 'skipped', reason: 'no-patches' };
@@ -134,23 +157,12 @@ export async function summarisePr(pr: PrSnapshot, options: SummariseOptions): Pr
 
   let completion;
   try {
-    completion = await provider.complete(request);
+    completion = await completeJson(provider, request, ANSWER, { maxRepairs });
   } catch (error) {
     return { status: 'failed', reason: 'provider', message: error instanceof Error ? error.message : String(error) };
   }
-  if (!completion.ok) {
-    const reason: SummaryFailure = completion.error.code === 'BUDGET_EXCEEDED' ? 'budget' : 'provider';
-    return { status: 'failed', reason, message: completion.error.message };
-  }
-
-  const json = extractJson(completion.value.text);
-  if (!json.ok) return { status: 'failed', reason: 'invalid-answer', message: `the answer is not JSON: ${json.error.message}` };
-  const answer = parse(ANSWER, json.value);
-  if (!answer.ok) {
-    const first = answer.error[0];
-    const where = first && first.path !== '' ? ` at ${first.path}` : '';
-    return { status: 'failed', reason: 'invalid-answer', message: `the answer does not match the summary shape${where}: ${first?.message ?? 'invalid'}` };
-  }
+  if (!completion.ok) return failure(completion.error);
+  const answer = completion.value;
 
   const kept: SummaryEvidence[] = [];
   const seen = new Set<string>();
@@ -166,13 +178,38 @@ export async function summarisePr(pr: PrSnapshot, options: SummariseOptions): Pr
     seen.add(key);
     kept.push(found);
   }
-  const doesWhat = answer.value.doesWhat.trim();
-  const claimsVsReality = answer.value.claimsVsReality.trim();
-  for (const [key, value] of [['doesWhat', doesWhat], ['claimsVsReality', claimsVsReality]] as const) {
-    if (value === '') return { status: 'failed', reason: 'invalid-answer', message: `the answer's ${key} is blank` };
+  const summary: ChangeSummary = {
+    doesWhat: answer.value.doesWhat.trim(),
+    claimsVsReality: answer.value.claimsVsReality.trim(),
+    evidence: kept,
+    droppedQuotes: dropped,
+  };
+  return { status: 'ok', summary, model: answer.model, attempts: answer.attempts, costUsd: answer.costUsd };
+}
+
+/** The repair count to use: {@link DEFAULT_SUMMARY_REPAIRS} when absent; throws a `RangeError` outside 0–10. */
+export function checkMaxRepairs(value: number | undefined): number {
+  const repairs = value ?? DEFAULT_SUMMARY_REPAIRS;
+  if (!Number.isInteger(repairs) || repairs < 0 || repairs > 10) {
+    throw new RangeError(`maxRepairs must be an integer from 0 to 10, got ${String(repairs)}`);
   }
-  const summary: ChangeSummary = { doesWhat, claimsVsReality, evidence: kept, droppedQuotes: dropped };
-  return { status: 'ok', summary, model: completion.value.model, costUsd: completion.value.costUsd };
+  return repairs;
+}
+
+/**
+ * The `failed` outcome for a `completeJson` error. Its own `INVALID_INPUT` (no answer validated)
+ * carries `details.issues`; the message names the first issue's path, never the answer's text.
+ */
+function failure(error: ForgeError): SummaryOutcome {
+  if (error.code === 'BUDGET_EXCEEDED') return { status: 'failed', reason: 'budget', message: error.message };
+  const issues = error.details?.['issues'];
+  if (error.code !== 'INVALID_INPUT' || !Array.isArray(issues)) return { status: 'failed', reason: 'provider', message: error.message };
+  const first = issues[0] as JsonOutputIssue | undefined;
+  const tries = `after ${String(error.details?.['attempts'] ?? 1)} attempt(s)`;
+  if (first === undefined || first.code === 'invalid_json') return { status: 'failed', reason: 'invalid-answer', message: `the answer is not JSON ${tries}` };
+  if (first.code === 'truncated') return { status: 'failed', reason: 'invalid-answer', message: `the answer was cut off at the output token limit ${tries}` };
+  const where = first.path === '' ? '' : ` at ${first.path}`;
+  return { status: 'failed', reason: 'invalid-answer', message: `the answer does not match the summary shape${where} ${tries}: ${first.message}` };
 }
 
 /**
