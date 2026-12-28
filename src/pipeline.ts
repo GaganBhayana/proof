@@ -8,6 +8,7 @@ import { DEFAULT_POLICY, isExternalAuthor, parsePolicy, type Policy, type Policy
 import { extractContributingRules, type RuleSources } from './rules/contributing.ts';
 import { evaluateRules } from './rules/evaluate.ts';
 import { ciState, scoreChecks, signalChecks, type Score, type ScoreSignals } from './score.ts';
+import type { Summariser, SummaryOutcome } from './summarise/summary.ts';
 import type { CheckResult, IssueSnapshot, LinkedIssueRef, PrSnapshot } from './types.ts';
 
 /**
@@ -53,6 +54,11 @@ export interface TriageReport {
   readonly score: Score;
   /** The evidence card as GitHub Markdown, already escaped. */
   readonly card: string;
+  /**
+   * How the AI change summary went, when a summariser was given. Only an `ok` summary is on the
+   * card, and it never changes the score. A failure's `message` is untrusted text.
+   */
+  readonly summary?: SummaryOutcome;
 }
 
 /** One thing to do with the report, such as posting the card or syncing labels. */
@@ -70,6 +76,15 @@ export type PipelineResult =
   | { readonly status: 'skipped'; readonly reason: 'not-external'; readonly pr: PrSnapshot }
   | { readonly status: 'failed'; readonly stage: 'collect'; readonly collector: CollectorName; readonly error: string }
   | { readonly status: 'failed'; readonly stage: 'policy'; readonly errors: readonly PolicyError[] };
+
+/** Optional steps for {@link runPipeline}. */
+export interface PipelineOptions {
+  /**
+   * Asks a model for the card's informational AI summary (see `createSummariser`). Without it,
+   * or with the policy's `summary` check off, no model is called.
+   */
+  readonly summarise?: Summariser;
+}
 
 /** The inputs {@link triagePr} needs. */
 export interface TriageInputs {
@@ -104,10 +119,13 @@ export function triagePr(inputs: TriageInputs, policy: Policy = DEFAULT_POLICY):
  * - PRs by authors the policy does not count as external are skipped.
  * - Issues are fetched only when the PR links one and `match` is on, at most {@link MAX_ISSUES_FETCHED}
  *   of them (closing links first); rule sources only when `rules` is on.
+ * - With a summariser and the `summary` check on, the AI summary is asked for once the checks
+ *   have run. It is informational: a failed or refused summary (or a summariser that throws)
+ *   leaves the section out of the card and is recorded in the report; it never stops the run.
  * - Actions run one at a time, each after the previous one settles. A failed action is recorded
  *   in `actions` and the remaining actions still run.
  */
-export async function runPipeline(collectors: Collectors, actions: readonly Action[]): Promise<PipelineResult> {
+export async function runPipeline(collectors: Collectors, actions: readonly Action[], options: PipelineOptions = {}): Promise<PipelineResult> {
   const [pr, rawPolicy] = await Promise.all([collect('pr', () => collectors.pr()), collect('policy', () => collectors.policy())]);
   if (!pr.ok) return pr.failure;
   if (!rawPolicy.ok) return rawPolicy.failure;
@@ -125,8 +143,9 @@ export async function runPipeline(collectors: Collectors, actions: readonly Acti
   if (!ruleSources.ok) return ruleSources.failure;
 
   const { checks, score } = triagePr({ pr: pr.value, issues: issues.value, ruleSources: ruleSources.value }, policy);
-  const card = renderCard({ score, checks, policy, headSha: pr.value.headSha });
-  const report: TriageReport = { pr: pr.value, policy, checks, score, card };
+  const summary = await summarise(options.summarise, pr.value, policy);
+  const card = renderCard({ score, checks, policy, headSha: pr.value.headSha, ...(summary?.status === 'ok' ? { summary: summary.summary } : {}) });
+  const report: TriageReport = { pr: pr.value, policy, checks, score, card, ...(summary === undefined ? {} : { summary }) };
   const outcomes: ActionOutcome[] = [];
   for (const action of actions) outcomes.push(await runAction(action, report));
   return { status: 'done', report, actions: outcomes };
@@ -140,6 +159,17 @@ export function issuesToFetch(refs: readonly LinkedIssueRef[]): LinkedIssueRef[]
   const closing = refs.filter((ref) => ref.strength === 'closing');
   const mentions = refs.filter((ref) => ref.strength !== 'closing');
   return [...closing, ...mentions].slice(0, MAX_ISSUES_FETCHED);
+}
+
+/** Runs the summariser when there is one and the policy wants a summary; a rejection is a `provider` failure. */
+async function summarise(summariser: Summariser | undefined, pr: PrSnapshot, policy: Policy): Promise<SummaryOutcome | undefined> {
+  if (summariser === undefined) return undefined;
+  if (!policy.checks.summary) return { status: 'off' };
+  try {
+    return await summariser(pr, policy);
+  } catch (error) {
+    return { status: 'failed', reason: 'provider', message: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 type Collected<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: PipelineResult };

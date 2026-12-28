@@ -18,5 +18,7 @@ export { createEventHandler, TRIAGE_ACTIONS } from './handlers.ts';
 export type * from './handlers.ts';
 export { APP_EVENTS, createProofApp } from './app.ts';
 export type * from './app.ts';
-export { buildSummaryRequest, DEFAULT_MAX_USD, summarisePr } from './summarise/summary.ts';
+export { buildSummaryRequest, DEFAULT_MAX_USD, DEFAULT_SUMMARY_REPAIRS, summarisePr } from './summarise/summary.ts';
 export type * from './summarise/summary.ts';
+export { createSummariser } from './summarise/setup.ts';
+export type * from './summarise/setup.ts';
