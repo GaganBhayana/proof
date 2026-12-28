@@ -177,7 +177,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with forge-core's fake runner.
 
 ### PR-019 AI change summary
-- Status: review (PR #39)
+- Status: done (PR #39)
 - Size: M
 - Depends on: PR-015, PR-019a
 - Goal: budgeted, guarded model call that returns JSON `{ doesWhat, claimsVsReality, evidence: [{file, line, quote}] }`; validated; rendered in the card. The prompt, parsing and quote checks are in PR-019a; this part wires the provider from config into the app and, once the pin allows, repairs invalid answers with forge-core's `completeJson`. The GitHub Action's inputs are split out to PR-019b.
