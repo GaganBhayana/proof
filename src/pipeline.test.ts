@@ -205,6 +205,65 @@ describe('runPipeline', () => {
   });
 });
 
+describe('runPipeline AI summary', () => {
+  const summary = { doesWhat: 'Returns the defaults <b>for</b> an empty file.', claimsVsReality: 'Matches the description.', evidence: [], droppedQuotes: 0 };
+  const okSummary = async () => ({ status: 'ok' as const, summary, model: 'm', attempts: 1, costUsd: 0.01 });
+
+  it('asks the summariser once after the checks and puts the summary on the card without changing the score', async () => {
+    const asked: string[] = [];
+    const card = recorder('card');
+    const result = await runPipeline(fakeCollectors(), [card], {
+      summarise: async (pr, policy) => {
+        asked.push(`${pr.number}:${String(policy.checks.summary)}`);
+        return okSummary();
+      },
+    });
+    assert.ok(result.status === 'done');
+    assert.deepEqual(asked, ['42:true']);
+    assert.equal(result.report.summary?.status, 'ok');
+    assert.match(result.report.card, /#### AI summary \(informational\)/);
+    assert.match(result.report.card, /Returns the defaults &lt;b&gt;for&lt;\/b&gt; an empty file\./);
+    assert.equal(card.seen[0], result.report);
+    const without = await runPipeline(fakeCollectors(), []);
+    assert.ok(without.status === 'done');
+    assert.deepEqual(result.report.score, without.report.score);
+    assert.equal('summary' in without.report, false, 'no summariser, no summary field');
+    assert.doesNotMatch(without.report.card, /AI summary/);
+  });
+
+  it('records a failed or throwing summariser, leaves the section out and still runs the actions', async () => {
+    const failed = { status: 'failed' as const, reason: 'budget' as const, message: 'refused' };
+    for (const summarise of [async () => failed, async () => Promise.reject(new Error('socket closed'))]) {
+      const card = recorder('card');
+      const result = await runPipeline(fakeCollectors(), [card], { summarise });
+      assert.ok(result.status === 'done');
+      assert.equal(result.report.summary?.status, 'failed');
+      assert.doesNotMatch(result.report.card, /AI summary/);
+      assert.equal(card.seen.length, 1);
+    }
+    const thrown = await runPipeline(fakeCollectors(), [], { summarise: async () => Promise.reject(new Error('socket closed')) });
+    assert.ok(thrown.status === 'done');
+    assert.deepEqual(thrown.report.summary, { status: 'failed', reason: 'provider', message: 'socket closed' });
+  });
+
+  it('does not call the summariser when the policy turns the summary off, a collector fails or the author is not external', async () => {
+    let calls = 0;
+    const summarise = async () => {
+      calls += 1;
+      return okSummary();
+    };
+    const off = await runPipeline(fakeCollectors({ policy: () => ok({ checks: { summary: false } }) }), [], { summarise });
+    assert.ok(off.status === 'done');
+    assert.deepEqual(off.report.summary, { status: 'off' });
+    const broken = await runPipeline(fakeCollectors({ ruleSources: () => fail('rate limited') }), [], { summarise });
+    assert.equal(broken.status, 'failed');
+    const member = makePr({ author: makeAuthor({ association: 'MEMBER' }) });
+    const skipped = await runPipeline(fakeCollectors({ pr: () => ok(member) }), [], { summarise });
+    assert.equal(skipped.status, 'skipped');
+    assert.equal(calls, 0);
+  });
+});
+
 describe('issuesToFetch', () => {
   const ref = (number: number, strength: LinkedIssueRef['strength']): LinkedIssueRef => ({ owner: 'acme', repo: 'widgets', number, strength });
 

@@ -177,11 +177,18 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with forge-core's fake runner.
 
 ### PR-019 AI change summary
-- Status: todo
+- Status: done (PR #39)
 - Size: M
 - Depends on: PR-015, PR-019a
-- Goal: budgeted, guarded model call that returns JSON `{ doesWhat, claimsVsReality, evidence: [{file, line, quote}] }`; validated; rendered in the card. The prompt, parsing and quote checks are in PR-019a; this part wires the provider from config into the app and, once the pin allows, repairs invalid answers with forge-core's `completeJson`.
+- Goal: budgeted, guarded model call that returns JSON `{ doesWhat, claimsVsReality, evidence: [{file, line, quote}] }`; validated; rendered in the card. The prompt, parsing and quote checks are in PR-019a; this part wires the provider from config into the app and, once the pin allows, repairs invalid answers with forge-core's `completeJson`. The GitHub Action's inputs are split out to PR-019b.
 - Acceptance: tests with the fake provider, including invalid JSON repair and budget refusal.
+
+### PR-019b AI summary in the GitHub Action
+- Status: todo
+- Size: S
+- Depends on: PR-019
+- Goal: let a maintainer supply their own key to the Action (PLAN, Cost). `action.yml` gains optional `llm-provider`, `llm-model`, `llm-api-key` (passed as a secret, for example `${{ secrets.ANTHROPIC_API_KEY }}`) and `llm-base-url` inputs. `runAction` builds the summariser with `createSummariser` only when the provider, model and key are all set, reading the key from a fixed variable (`PROOF_LLM_API_KEY`) that the step sets from the input, and passes it to `createTokenHandler`. A partial or invalid setup fails the step naming the input, never the key. `docs/` gets a workflow example. Note that a `pull_request` run from a fork has no secrets, so it triages without a summary.
+- Acceptance: tests that run the action entry with a fake event payload and fake HTTP client for no LLM inputs (no model call), a full setup (the card has the AI section), a missing key, an invalid provider name, and a check that the key never reaches the log or the step's message.
 
 ### PR-020 Docs site and demo repo plan
 - Status: todo

@@ -6,7 +6,8 @@ import { createGitHubCollectors } from './collect/collectors.ts';
 import { createGitHubReader, type GitHubReaderOptions } from './collect/github.ts';
 import { readPermission } from './collect/permission.ts';
 import { createEventHandler, type EventHandler, type HandleResult } from './handlers.ts';
-import { runPipeline } from './pipeline.ts';
+import { runPipeline, type PipelineResult } from './pipeline.ts';
+import type { Summariser } from './summarise/summary.ts';
 
 /** Options for {@link createProofApp}. */
 export interface ProofAppOptions {
@@ -23,6 +24,11 @@ export interface ProofAppOptions {
   readonly clock?: Clock;
   /** Create the neutral check run. Defaults to true. */
   readonly checkRun?: boolean;
+  /**
+   * The card's AI summary, usually `createSummariser(config, { http })` with the operator's
+   * provider config. Without it no model is called.
+   */
+  readonly summarise?: Summariser;
   /** Webhook path, as for forge-core's `createApp`. Defaults to `/`. */
   readonly path?: string;
   readonly maxBodyBytes?: number;
@@ -73,6 +79,7 @@ async function handleDelivery(options: ProofAppOptions, context: WebhookContext)
     ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     ...(options.checkRun === undefined ? {} : { checkRun: options.checkRun }),
+    ...(options.summarise === undefined ? {} : { summarise: options.summarise }),
   });
   const result = await handle(context.event);
   options.onHandled?.(result);
@@ -85,6 +92,8 @@ export interface TokenHandlerOptions extends GitHubReaderOptions {
   readonly log: Logger;
   /** Create the neutral check run. Defaults to true. */
   readonly checkRun?: boolean;
+  /** The card's AI summary; see {@link ProofAppOptions.summarise}. */
+  readonly summarise?: Summariser;
 }
 
 /**
@@ -92,7 +101,7 @@ export interface TokenHandlerOptions extends GitHubReaderOptions {
  * it. The App uses an installation token per delivery; the GitHub Action uses `GITHUB_TOKEN`.
  */
 export function createTokenHandler(options: TokenHandlerOptions): EventHandler {
-  const { botLogin, log, checkRun, ...rest } = options;
+  const { botLogin, log, checkRun, summarise, ...rest } = options;
   const reader = createGitHubReader(rest);
   return createEventHandler({
     botLogin,
@@ -102,9 +111,22 @@ export function createTokenHandler(options: TokenHandlerOptions): EventHandler {
       const repo = { owner: target.owner, repo: target.repo };
       const collectors = createGitHubCollectors({ reader, repo, number: target.number, log });
       const actions = createGitHubActions({ ...rest, botLogin, log, ...(checkRun === undefined ? {} : { checkRun }) });
-      return runPipeline(collectors, actions);
+      return runPipeline(collectors, actions, summarise === undefined ? {} : { summarise }).then((run) => logSummary(log, run));
     },
   });
+}
+
+/** Logs how the AI summary went: status, reason, attempts and cost only, never model or PR text. */
+function logSummary(log: Logger, run: PipelineResult): PipelineResult {
+  const outcome = run.status === 'done' ? run.report.summary : undefined;
+  if (outcome === undefined || outcome.status === 'off') return run;
+  if (outcome.status === 'ok') log.info('ai summary', { status: 'ok', attempts: outcome.attempts, costUsd: outcome.costUsd });
+  else if (outcome.status === 'skipped') log.info('ai summary', { status: 'skipped', reason: outcome.reason });
+  else {
+    const spent = { ...(outcome.attempts === undefined ? {} : { attempts: outcome.attempts }), ...(outcome.costUsd === undefined ? {} : { costUsd: outcome.costUsd }) };
+    log.warn('ai summary failed', { reason: outcome.reason, ...spent });
+  }
+  return run;
 }
 
 /** Turns a delivery's outcome into an error only when something failed; the error holds only PRoof's own words. */
