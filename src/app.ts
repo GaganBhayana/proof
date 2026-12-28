@@ -122,7 +122,10 @@ function logSummary(log: Logger, run: PipelineResult): PipelineResult {
   if (outcome === undefined || outcome.status === 'off') return run;
   if (outcome.status === 'ok') log.info('ai summary', { status: 'ok', attempts: outcome.attempts, costUsd: outcome.costUsd });
   else if (outcome.status === 'skipped') log.info('ai summary', { status: 'skipped', reason: outcome.reason });
-  else log.warn('ai summary failed', { reason: outcome.reason });
+  else {
+    const spent = { ...(outcome.attempts === undefined ? {} : { attempts: outcome.attempts }), ...(outcome.costUsd === undefined ? {} : { costUsd: outcome.costUsd }) };
+    log.warn('ai summary failed', { reason: outcome.reason, ...spent });
+  }
   return run;
 }
 

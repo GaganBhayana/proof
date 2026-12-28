@@ -153,14 +153,30 @@ describe('createProofApp', () => {
     assert.ok(app.lines.every((line) => !line.includes('SUMMARY-TEXT-1')));
   });
 
-  it('still posts the card when the summary fails, and logs the reason without the message', async (t) => {
-    const app = await serve({}, { summarise: async () => ({ status: 'failed', reason: 'provider', message: 'UPSTREAM-TEXT-2' }) });
+  it('still posts the card when the summary fails, and logs the reason and spend without the message', async (t) => {
+    const app = await serve({}, {
+      summarise: async () => ({ status: 'failed', reason: 'invalid-answer', message: 'UPSTREAM-TEXT-2', attempts: 2, costUsd: 0.05 }),
+    });
     t.after(app.close);
     assert.equal(await app.send(signedDelivery('pull_request', pullRequestEvent('opened'))), 202);
     assert.deepEqual(await app.settled(), [{ ok: true, value: undefined }]);
     assert.ok(app.http.requests.some((r) => r.method === 'POST' && new URL(r.url).pathname === `${ISSUE}/comments`));
-    assert.ok(app.lines.some((line) => line.includes('ai summary failed') && line.includes('provider')));
+    const logged = app.lines.map((line) => JSON.parse(line) as Record<string, unknown>).find((line) => line['msg'] === 'ai summary failed');
+    assert.equal(logged?.['reason'], 'invalid-answer');
+    assert.equal(logged?.['attempts'], 2);
+    assert.equal(logged?.['costUsd'], 0.05);
     assert.ok(app.lines.every((line) => !line.includes('UPSTREAM-TEXT-2')));
+  });
+
+  it('logs a failure that does not know its spend with the reason only', async (t) => {
+    const app = await serve({}, { summarise: async () => Promise.reject(new Error('THROWN-TEXT-3')) });
+    t.after(app.close);
+    assert.equal(await app.send(signedDelivery('pull_request', pullRequestEvent('opened'))), 202);
+    assert.deepEqual(await app.settled(), [{ ok: true, value: undefined }]);
+    const logged = app.lines.map((line) => JSON.parse(line) as Record<string, unknown>).find((line) => line['msg'] === 'ai summary failed');
+    assert.equal(logged?.['reason'], 'provider');
+    assert.equal('attempts' in (logged ?? {}), false);
+    assert.ok(app.lines.every((line) => !line.includes('THROWN-TEXT-3')));
   });
 
   it('subscribes to pull_request and issue_comment only', async (t) => {

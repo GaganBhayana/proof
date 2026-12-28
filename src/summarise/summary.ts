@@ -39,14 +39,22 @@ export type SummaryFailure = 'budget' | 'provider' | 'invalid-answer';
 /**
  * Outcome of {@link summarisePr}. `off` when the policy turns the `summary` check off (no call is
  * made); `skipped` when the PR has no patch text to summarise. `attempts` counts the requests
- * sent, repairs included, and `costUsd` sums them. A failure's `message` may hold provider text,
- * so treat it as untrusted.
+ * sent, repairs included, and `costUsd` sums them. On a failure they count only the answers that
+ * came back (each was paid for, even when it could not be used) and are absent when that is not
+ * known, such as a provider that threw. A failure's `message` may hold provider text, so treat it
+ * as untrusted.
  */
 export type SummaryOutcome =
   | { readonly status: 'ok'; readonly summary: ChangeSummary; readonly model: string; readonly attempts: number; readonly costUsd: number }
   | { readonly status: 'off' }
   | { readonly status: 'skipped'; readonly reason: 'no-patches' }
-  | { readonly status: 'failed'; readonly reason: SummaryFailure; readonly message: string };
+  | {
+      readonly status: 'failed';
+      readonly reason: SummaryFailure;
+      readonly message: string;
+      readonly attempts?: number;
+      readonly costUsd?: number;
+    };
 
 /** Options for {@link summarisePr}. */
 export interface SummariseOptions {
@@ -197,19 +205,38 @@ export function checkMaxRepairs(value: number | undefined): number {
 }
 
 /**
- * The `failed` outcome for a `completeJson` error. Its own `INVALID_INPUT` (no answer validated)
- * carries `details.issues`; the message names the first issue's path, never the answer's text.
+ * The `failed` outcome for a `completeJson` error, with what the answers that came back cost. Its
+ * own `INVALID_INPUT` (no answer validated) carries `details.issues`; the message names the first
+ * issue's path, never the answer's text.
  */
 function failure(error: ForgeError): SummaryOutcome {
-  if (error.code === 'BUDGET_EXCEEDED') return { status: 'failed', reason: 'budget', message: error.message };
+  const spent = spendOf(error);
+  if (error.code === 'BUDGET_EXCEEDED') return { status: 'failed', reason: 'budget', message: error.message, ...spent };
   const issues = error.details?.['issues'];
-  if (error.code !== 'INVALID_INPUT' || !Array.isArray(issues)) return { status: 'failed', reason: 'provider', message: error.message };
+  if (error.code !== 'INVALID_INPUT' || !Array.isArray(issues)) return { status: 'failed', reason: 'provider', message: error.message, ...spent };
   const first = issues[0] as JsonOutputIssue | undefined;
-  const tries = `after ${String(error.details?.['attempts'] ?? 1)} attempt(s)`;
-  if (first === undefined || first.code === 'invalid_json') return { status: 'failed', reason: 'invalid-answer', message: `the answer is not JSON ${tries}` };
-  if (first.code === 'truncated') return { status: 'failed', reason: 'invalid-answer', message: `the answer was cut off at the output token limit ${tries}` };
+  const tries = `after ${String(spent.attempts)} attempt(s)`;
+  const invalid = (message: string): SummaryOutcome => ({ status: 'failed', reason: 'invalid-answer', message, ...spent });
+  if (first === undefined || first.code === 'invalid_json') return invalid(`the answer is not JSON ${tries}`);
+  if (first.code === 'truncated') return invalid(`the answer was cut off at the output token limit ${tries}`);
   const where = first.path === '' ? '' : ` at ${first.path}`;
-  return { status: 'failed', reason: 'invalid-answer', message: `the answer does not match the summary shape${where} ${tries}: ${first.message}` };
+  return invalid(`the answer does not match the summary shape${where} ${tries}: ${first.message}`);
+}
+
+/**
+ * Answers received and their cost for a `completeJson` error: `details` for its own
+ * `INVALID_INPUT`, `details.completeJson` for an error after an earlier answer, none otherwise.
+ */
+function spendOf(error: ForgeError): { readonly attempts: number; readonly costUsd: number } {
+  const details = error.details ?? {};
+  const nested = details['completeJson'];
+  const source = Array.isArray(details['issues']) ? details : typeof nested === 'object' && nested !== null ? (nested as Record<string, unknown>) : {};
+  const attempts = source['attempts'];
+  const costUsd = source['costUsd'];
+  return {
+    attempts: Number.isSafeInteger(attempts) && (attempts as number) >= 0 ? (attempts as number) : 0,
+    costUsd: typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : 0,
+  };
 }
 
 /**

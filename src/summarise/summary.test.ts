@@ -238,7 +238,7 @@ describe('summarisePr', () => {
 
   it('reports a provider error and a provider that throws', async () => {
     const failed = await summarisePr(pr, { provider: new FakeLlmProvider([new ForgeError('RATE_LIMITED', 'slow down')]) });
-    assert.deepEqual(failed, { status: 'failed', reason: 'provider', message: 'slow down' });
+    assert.deepEqual(failed, { status: 'failed', reason: 'provider', message: 'slow down', attempts: 0, costUsd: 0 });
     const thrown = await summarisePr(pr, {
       provider: {
         name: 'broken',
@@ -247,7 +247,28 @@ describe('summarisePr', () => {
         },
       },
     });
-    assert.deepEqual(thrown, { status: 'failed', reason: 'provider', message: 'socket closed' });
+    assert.deepEqual(thrown, { status: 'failed', reason: 'provider', message: 'socket closed' }, 'a throw says nothing about spend');
+  });
+
+  it('reports what a failed summary spent: the answers that came back and their cost', async () => {
+    const spent = (outcome: Awaited<ReturnType<typeof summarisePr>>) =>
+      outcome.status === 'failed' ? { reason: outcome.reason, attempts: outcome.attempts, costUsd: outcome.costUsd } : outcome;
+    const invalid = new FakeLlmProvider([{ text: 'prose', costUsd: 0.01 }, { text: 'more prose', costUsd: 0.02 }]);
+    const both = await summarisePr(pr, { provider: invalid });
+    assert.ok(both.status === 'failed');
+    assert.equal(both.reason, 'invalid-answer');
+    assert.equal(both.attempts, 2);
+    assert.ok(Math.abs((both.costUsd ?? 0) - 0.03) < 1e-9, 'both unusable answers are counted');
+
+    const ledger = new BudgetLedger({ maxUsd: 0.2, maxTokens: 100_000 });
+    const refused = await summarisePr(pr, { provider: new FakeLlmProvider([{ text: 'not json', costUsd: 0.25 }]), ledger });
+    assert.deepEqual(spent(refused), { reason: 'budget', attempts: 1, costUsd: 0.25 }, 'the refused repair keeps the first answer\'s cost');
+
+    const upstream = new ForgeError('UPSTREAM', 'overloaded');
+    const onRepair = await summarisePr(pr, { provider: new FakeLlmProvider([{ text: 'not json', costUsd: 0.04 }, upstream]) });
+    assert.deepEqual(spent(onRepair), { reason: 'provider', attempts: 1, costUsd: 0.04 });
+    const onFirst = await summarisePr(pr, { provider: new FakeLlmProvider([upstream]) });
+    assert.deepEqual(spent(onFirst), { reason: 'provider', attempts: 0, costUsd: 0 });
   });
 
   it('makes no call when the policy turns the summary check off', async () => {
