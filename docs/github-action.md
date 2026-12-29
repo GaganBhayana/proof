@@ -50,6 +50,37 @@ job a read-only token, so posting the card fails and the step exits 1.
 | `github-token` | `${{ github.token }}` | Token for the GitHub API. It needs the permissions in the workflow above: `contents`, `statuses` read (CI status of the head commit) and `pull-requests`, `issues`, `checks` write. Leave any of them out and the step fails with a 403. |
 | `bot-login` | `github-actions[bot]` | The login the token comments as. PRoof finds its own card by this login, and comments by it never trigger a recheck. Set it when you pass a GitHub App or bot token. |
 | `check-run` | `true` | Set to `false` to skip the neutral check run. |
+| `llm-provider` | empty | `anthropic` or `openai-compatible`. Turns on the AI change summary (below) together with `llm-model` and `llm-api-key`. |
+| `llm-model` | empty | Model ID, such as `claude-sonnet-5-5`. It must be in forge-core's price table, so each PR's cost can be capped. |
+| `llm-api-key` | empty | Your model API key. Always pass it as a secret, such as `${{ secrets.ANTHROPIC_API_KEY }}`. |
+| `llm-base-url` | empty | API root. Required for `openai-compatible`, optional for `anthropic`. It must use `https`. |
+
+## AI change summary (optional)
+
+With your own model key, the card gets an informational "AI summary" section: what the PR does,
+how its description compares with the diff, and short quotes that PRoof checks against the patch.
+It never changes the score or the priority. Leave the `llm-*` inputs out and PRoof makes no model call.
+
+```yaml
+    steps:
+      - uses: GaganBhayana/proof@main
+        with:
+          llm-provider: anthropic
+          llm-model: claude-sonnet-5-5
+          llm-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+- Each PR's summary runs under a $0.20 and 40,000-token cap, priced with the model's price. A call
+  that could pass the cap is not sent, and the card is posted without the section.
+- `llm-provider`, `llm-model` and `llm-api-key` go together. If only some are set, or one is not
+  valid, the step fails with a message that names the input. The message and the log never contain the key.
+- GitHub gives no secrets to a `pull_request` run for a PR from a fork, so the key is empty there.
+  PRoof then triages without a summary and says so in the log. With `pull_request_target` (the
+  workflow above) the job has your secrets on fork PRs too, and the PR's code is still never run.
+- The PR's title, body and patches are sent to the model as data inside fenced blocks. They never go
+  into the instructions, and the model's answer is validated before anything reaches the card.
+- A repository's `.proof.yml` can turn the section off with `checks: { summary: false }`, but it can
+  never choose the provider, the model or where the key is sent.
 
 ## What happens on each event
 
