@@ -17,6 +17,22 @@ inputs:
     description: Set to "false" to skip the neutral check run.
     required: false
     default: "true"
+  llm-provider:
+    description: Optional AI change summary on the card, with your own model key. anthropic or openai-compatible. Needs llm-model and llm-api-key too.
+    required: false
+    default: ""
+  llm-model:
+    description: Model ID for the AI summary, for example claude-sonnet-5-5. It must have a known price, so each PR's cost can be capped.
+    required: false
+    default: ""
+  llm-api-key:
+    description: API key for the AI summary. Pass it as a secret, for example secrets.ANTHROPIC_API_KEY. Runs for fork PRs on pull_request get no secrets and triage without a summary.
+    required: false
+    default: ""
+  llm-base-url:
+    description: API root for the AI summary. Required for openai-compatible, optional for anthropic. Must be https.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -33,4 +49,8 @@ runs:
         PROOF_TOKEN: ${{ inputs.github-token }}
         PROOF_BOT_LOGIN: ${{ inputs.bot-login }}
         PROOF_CHECK_RUN: ${{ inputs.check-run }}
+        PROOF_LLM_PROVIDER: ${{ inputs.llm-provider }}
+        PROOF_LLM_MODEL: ${{ inputs.llm-model }}
+        PROOF_LLM_API_KEY: ${{ inputs.llm-api-key }}
+        PROOF_LLM_BASE_URL: ${{ inputs.llm-base-url }}
       run: node "$GITHUB_ACTION_PATH/src/action/main.ts"

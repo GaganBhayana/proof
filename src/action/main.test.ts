@@ -1,11 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { createLogger, FakeClock } from 'forge-core';
 import { jsonResponse } from 'forge-core/http';
-import { ACTIONS_BOT_LOGIN, MAX_EVENT_BYTES, runAction } from './main.ts';
+import { ACTIONS_BOT_LOGIN, LLM_KEY_ENV, MAX_EVENT_BYTES, runAction } from './main.ts';
 import { commentEvent, pullRequestEvent } from '../../test/fixtures/events.ts';
 import { fakeGitHub, recordedRoutes, type Route } from '../../test/fixtures/github.ts';
 
@@ -129,6 +131,117 @@ describe('runAction', () => {
   });
 });
 
+const KEY = 'sk-ant-ACTIONKEY0123456789abcdefghijklmnop';
+const LLM = { PROOF_LLM_PROVIDER: 'anthropic', PROOF_LLM_MODEL: 'claude-sonnet-5-5', [LLM_KEY_ENV]: KEY };
+const MODEL_ANSWER = {
+  doesWhat: 'SUMMARY-TEXT-A returns the defaults for an empty config.',
+  claimsVsReality: 'Matches the description.',
+  evidence: [{ file: 'src/config.ts', line: 10, quote: "if (text.trim() === '') return DEFAULTS;" }],
+};
+const anthropicReply = jsonResponse(200, { content: [{ type: 'text', text: JSON.stringify(MODEL_ANSWER) }], stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 60 } });
+const modelCalls = (http: ReturnType<typeof github>) => http.requests.filter((r) => new URL(r.url).hostname !== 'api.github.com');
+const cardBody = (http: ReturnType<typeof github>) => String(http.requests.find((r) => r.method === 'POST' && new URL(r.url).pathname === `${ISSUE}/comments`)?.body);
+/** Everything the run said: its result and every log line. */
+const said = (out: Awaited<ReturnType<typeof run>>) => [out.result.message, ...out.lines].join('\n');
+
+describe('runAction AI summary', () => {
+  it('makes no model call without llm inputs', async () => {
+    const out = await run('pull_request_target', pullRequestEvent('opened'), { overrides: { 'POST /v1/messages': anthropicReply } });
+    assert.equal(out.result.status, 'triaged');
+    assert.deepEqual(modelCalls(out.http), []);
+    assert.doesNotMatch(cardBody(out.http), /AI summary/);
+  });
+
+  it('puts the AI summary on the card with a full setup, sending the key only to the model API', async () => {
+    const out = await run('pull_request_target', pullRequestEvent('opened'), { env: LLM, overrides: { 'POST /v1/messages': anthropicReply } });
+    assert.deepEqual([out.result.exitCode, out.result.status], [0, 'triaged']);
+    const calls = modelCalls(out.http);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(calls[0]!.headers?.['x-api-key'], KEY);
+    assert.ok(out.http.requests.filter((r) => !calls.includes(r)).every((r) => !JSON.stringify(r).includes(KEY)), 'the key never goes to GitHub');
+    assert.match(cardBody(out.http), /AI summary \(informational\)[\s\S]*SUMMARY-TEXT-A/);
+    assert.ok(out.lines.some((line) => (JSON.parse(line) as Record<string, unknown>)['msg'] === 'ai summary'));
+    assert.ok(!said(out).includes(KEY));
+  });
+
+  it('sends the summary to llm-base-url for openai-compatible', async () => {
+    const reply = jsonResponse(200, { choices: [{ message: { content: JSON.stringify(MODEL_ANSWER) }, finish_reason: 'stop' }], usage: { prompt_tokens: 900, completion_tokens: 60 } });
+    const env = { PROOF_LLM_PROVIDER: 'openai-compatible', PROOF_LLM_MODEL: 'gpt-4.1-mini', [LLM_KEY_ENV]: KEY, PROOF_LLM_BASE_URL: 'https://llm.example.com/v1' };
+    const out = await run('pull_request_target', pullRequestEvent('opened'), { env, overrides: { 'POST /v1/chat/completions': reply } });
+    assert.equal(out.result.status, 'triaged');
+    assert.equal(modelCalls(out.http)[0]?.url, 'https://llm.example.com/v1/chat/completions');
+    assert.match(cardBody(out.http), /SUMMARY-TEXT-A/);
+  });
+
+  it('fails a partial setup naming the missing inputs, before any request', async () => {
+    const cases: [Record<string, string>, RegExp][] = [
+      [{ ...LLM, [LLM_KEY_ENV]: '' }, /^llm-api-key not set/],
+      [{ ...LLM, [LLM_KEY_ENV]: '   ' }, /^llm-api-key not set/],
+      [{ ...LLM, PROOF_LLM_MODEL: '' }, /^llm-model not set/],
+      [{ [LLM_KEY_ENV]: KEY }, /^llm-provider, llm-model not set/],
+      [{ PROOF_LLM_BASE_URL: 'https://llm.example.com/v1' }, /^llm-provider, llm-model, llm-api-key not set/],
+    ];
+    for (const [env, message] of cases) {
+      const out = await run('pull_request_target', pullRequestEvent('opened'), { env });
+      assert.deepEqual([out.result.exitCode, out.result.status], [1, 'failed']);
+      assert.match(out.result.message, message);
+      assert.equal(out.http.requests.length, 0);
+      assert.ok(!said(out).includes(KEY));
+    }
+  });
+
+  it('fails an invalid provider, model, base URL or key naming the input, never the key', async () => {
+    const cases: [Record<string, string>, RegExp][] = [
+      [{ ...LLM, PROOF_LLM_PROVIDER: 'openai' }, /^llm-provider must be anthropic or openai-compatible/],
+      [{ ...LLM, PROOF_LLM_PROVIDER: KEY }, /^llm-provider must be/],
+      [{ ...LLM, PROOF_LLM_MODEL: 'no-such-model' }, /^llm-model has no known price/],
+      [{ ...LLM, PROOF_LLM_MODEL: 'has space' }, /^llm-model is not a valid model ID/],
+      [{ ...LLM, PROOF_LLM_PROVIDER: 'openai-compatible', PROOF_LLM_MODEL: 'gpt-4.1-mini' }, /^llm-base-url is not valid/],
+      [{ ...LLM, PROOF_LLM_BASE_URL: 'http://llm.example.com' }, /^llm-base-url is not valid/],
+      [{ ...LLM, PROOF_LLM_BASE_URL: `https://user:${KEY}@llm.example.com` }, /^llm-base-url is not valid/],
+      [{ ...LLM, [LLM_KEY_ENV]: `${KEY.slice(0, 10)}\u00e9${KEY.slice(10)}` }, /^llm-api-key does not hold a valid API key$/],
+    ];
+    for (const [env, message] of cases) {
+      const out = await run('pull_request_target', pullRequestEvent('opened'), { env });
+      assert.deepEqual([out.result.exitCode, out.result.status], [1, 'failed'], JSON.stringify(env));
+      assert.match(out.result.message, message);
+      assert.equal(out.http.requests.length, 0);
+      assert.ok(!said(out).includes(KEY.slice(7)), 'no part of the key is said');
+    }
+  });
+
+  it('triages a fork PR on pull_request without a summary when GitHub gives it no secrets', async () => {
+    const out = await run('pull_request', pullRequestEvent('opened'), { env: { ...LLM, [LLM_KEY_ENV]: '' } });
+    assert.deepEqual([out.result.exitCode, out.result.status], [0, 'triaged']);
+    assert.deepEqual(modelCalls(out.http), []);
+    assert.ok(out.lines.some((line) => line.includes('fork gets no secrets')));
+  });
+
+  it('still fails an empty key when the PR is from the same repository', async () => {
+    const sameRepo = pullRequestEvent('opened');
+    const pr = sameRepo['pull_request'] as { head: { repo: { full_name: string } } };
+    pr.head.repo.full_name = 'acme/widgets';
+    const out = await run('pull_request', sameRepo, { env: { ...LLM, [LLM_KEY_ENV]: '' } });
+    assert.deepEqual([out.result.exitCode, out.result.message.startsWith('llm-api-key not set')], [1, true]);
+  });
+
+  it('builds the summariser for /proof recheck comments too', async () => {
+    const out = await run('issue_comment', commentEvent('/proof recheck'), { env: LLM, overrides: { 'POST /v1/messages': anthropicReply } });
+    assert.equal(out.result.status, 'triaged');
+    assert.equal(modelCalls(out.http).length, 1);
+  });
+
+  it('posts the card without the section when the model call fails, without quoting the answer', async () => {
+    const broken = jsonResponse(200, { content: [{ type: 'text', text: 'MODEL-PROSE-B not json' }], stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 60 } });
+    const out = await run('pull_request_target', pullRequestEvent('opened'), { env: LLM, overrides: { 'POST /v1/messages': broken } });
+    assert.deepEqual([out.result.exitCode, out.result.status], [0, 'triaged']);
+    assert.doesNotMatch(cardBody(out.http), /AI summary \(informational\)/);
+    assert.ok(!said(out).includes('MODEL-PROSE-B'));
+    assert.ok(!said(out).includes(KEY));
+  });
+});
+
 describe('action entry', () => {
   it('runs as a script and exits 0 on an event it does not handle', async () => {
     const script = new URL('./main.ts', import.meta.url).pathname;
@@ -145,13 +258,36 @@ describe('action entry', () => {
     });
   });
 
+  it('exits 1 naming the input, never printing the key, for a partial llm setup', async (t) => {
+    const script = new URL('./main.ts', import.meta.url).pathname;
+    const dir = await mkdtemp(join(tmpdir(), 'proof-action-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const event = join(dir, 'event.json');
+    await writeFile(event, JSON.stringify(pullRequestEvent('opened')));
+    const env = { PATH: process.env['PATH'] ?? '', GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_EVENT_PATH: event, GITHUB_RUN_ID: '7', PROOF_TOKEN: 'x', PROOF_LLM_PROVIDER: 'anthropic', [LLM_KEY_ENV]: KEY };
+    await assert.rejects(promisify(execFile)(process.execPath, [script], { env }), (e: { code?: number; stdout?: string; stderr?: string }) => {
+      assert.equal(e.code, 1);
+      assert.match(e.stdout ?? '', /^::error::PRoof: failed: llm-model not set/m);
+      assert.ok(!`${e.stdout}${e.stderr}`.includes(KEY));
+      return true;
+    });
+  });
+
+  it('action.yml passes every llm input through env, never into the script', async () => {
+    const action = await readFile(new URL('../../action.yml', import.meta.url), 'utf8');
+    for (const [input, variable] of [['llm-provider', 'PROOF_LLM_PROVIDER'], ['llm-model', 'PROOF_LLM_MODEL'], ['llm-api-key', LLM_KEY_ENV], ['llm-base-url', 'PROOF_LLM_BASE_URL']]) {
+      assert.match(action, new RegExp(`\\n {8}${variable}: \\$\\{\\{ inputs\\.${input} \\}\\}\\n`));
+    }
+    for (const line of action.split('\n').filter((l) => /^\s*run:/.test(l))) assert.doesNotMatch(line, /\$\{\{/);
+  });
+
   it('action.yml runs this entry and the docs example uses every input', async () => {
     const root = new URL('../../', import.meta.url);
     const action = await readFile(new URL('action.yml', root), 'utf8');
     assert.match(action, /node "\$GITHUB_ACTION_PATH\/src\/action\/main\.ts"/);
     const block = action.slice(action.indexOf('\ninputs:'), action.indexOf('\nruns:'));
     const inputs = [...block.matchAll(/^ {2}([a-z-]+):\s*$/gm)].map((m) => m[1]);
-    assert.deepEqual(inputs, ['github-token', 'bot-login', 'check-run']);
+    assert.deepEqual(inputs, ['github-token', 'bot-login', 'check-run', 'llm-provider', 'llm-model', 'llm-api-key', 'llm-base-url']);
     const docs = await readFile(new URL('docs/github-action.md', root), 'utf8');
     assert.match(docs, /uses: GaganBhayana\/proof@/);
     for (const input of inputs) assert.ok(docs.includes(`\`${input}\``), `docs mention ${input}`);
