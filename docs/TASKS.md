@@ -184,7 +184,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with the fake provider, including invalid JSON repair and budget refusal.
 
 ### PR-019b AI summary in the GitHub Action
-- Status: todo
+- Status: done (PR #40)
 - Size: S
 - Depends on: PR-019
 - Goal: let a maintainer supply their own key to the Action (PLAN, Cost). `action.yml` gains optional `llm-provider`, `llm-model`, `llm-api-key` (passed as a secret, for example `${{ secrets.ANTHROPIC_API_KEY }}`) and `llm-base-url` inputs. `runAction` builds the summariser with `createSummariser` only when the provider, model and key are all set, reading the key from a fixed variable (`PROOF_LLM_API_KEY`) that the step sets from the input, and passes it to `createTokenHandler`. A partial or invalid setup fails the step naming the input, never the key. `docs/` gets a workflow example. Note that a `pull_request` run from a fork has no secrets, so it triages without a summary.
