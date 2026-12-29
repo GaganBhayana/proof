@@ -75,8 +75,12 @@ It never changes the score or the priority. Leave the `llm-*` inputs out and PRo
 - `llm-provider`, `llm-model` and `llm-api-key` go together. If only some are set, or one is not
   valid, the step fails with a message that names the input. The message and the log never contain the key.
 - GitHub gives no secrets to a `pull_request` run for a PR from a fork, so the key is empty there.
-  PRoof then triages without a summary and says so in the log. With `pull_request_target` (the
-  workflow above) the job has your secrets on fork PRs too, and the PR's code is still never run.
+  PRoof then triages without a summary and says so in the log, instead of failing on the missing
+  key. That run still needs a write token to post the card: in a public repository the fork's token
+  is read-only, so the step fails when it posts, as described under Workflow. Only a repository that
+  sends write tokens, but not secrets, to fork workflows gets a card without the section. With
+  `pull_request_target` (the workflow above) the job has your secrets on fork PRs too, and the PR's
+  code is still never run.
 - The PR's title, body and patches are sent to the model as data inside fenced blocks. They never go
   into the instructions, and the model's answer is validated before anything reaches the card.
 - A repository's `.proof.yml` can turn the section off with `checks: { summary: false }`, but it can
