@@ -218,6 +218,16 @@ describe('runAction AI summary', () => {
     assert.ok(out.lines.some((line) => line.includes('fork gets no secrets')));
   });
 
+  it('treats a PR whose fork was deleted (head.repo null) as a fork on pull_request', async () => {
+    const deleted = pullRequestEvent('opened');
+    const pr = deleted['pull_request'] as { head: { repo: unknown } };
+    pr.head.repo = null;
+    const out = await run('pull_request', deleted, { env: { ...LLM, [LLM_KEY_ENV]: '' } });
+    assert.deepEqual([out.result.exitCode, out.result.status], [0, 'triaged']);
+    assert.deepEqual(modelCalls(out.http), []);
+    assert.ok(out.lines.some((line) => line.includes('fork gets no secrets')));
+  });
+
   it('still fails an empty key when the PR is from the same repository', async () => {
     const sameRepo = pullRequestEvent('opened');
     const pr = sameRepo['pull_request'] as { head: { repo: { full_name: string } } };
@@ -278,7 +288,13 @@ describe('action entry', () => {
     for (const [input, variable] of [['llm-provider', 'PROOF_LLM_PROVIDER'], ['llm-model', 'PROOF_LLM_MODEL'], ['llm-api-key', LLM_KEY_ENV], ['llm-base-url', 'PROOF_LLM_BASE_URL']]) {
       assert.match(action, new RegExp(`\\n {8}${variable}: \\$\\{\\{ inputs\\.${input} \\}\\}\\n`));
     }
-    for (const line of action.split('\n').filter((l) => /^\s*run:/.test(l))) assert.doesNotMatch(line, /\$\{\{/);
+    // Every expression in the steps, including any in a `run: |` script body, must be an env
+    // mapping of an input, or the install step's fixed working directory.
+    const steps = action.slice(action.indexOf('\nruns:'));
+    const allowed = /^(?: {8}[A-Z_]+: \$\{\{ inputs\.[a-z-]+ \}\}| {6}working-directory: \$\{\{ github\.action_path \}\})$/;
+    for (const line of steps.split('\n').filter((l) => l.includes('${{'))) {
+      assert.match(line, allowed, `only env mappings use expressions: ${line.trim()}`);
+    }
   });
 
   it('action.yml runs this entry and the docs example uses every input', async () => {
