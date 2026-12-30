@@ -141,8 +141,12 @@ describe('markdown helpers', () => {
     ]);
   });
 
-  it('reports a missing file and a missing anchor', () => {
+  it('reports a missing file, a missing anchor and a malformed anchor escape', () => {
     const problems = brokenLinks(new URL('test/fixtures/docs/links.md', root));
-    assert.deepEqual(problems, ['line 4: missing.md does not exist', 'line 5: links.md#nowhere has no such heading']);
+    assert.deepEqual(problems, [
+      'line 4: missing.md does not exist',
+      'line 5: links.md#nowhere has no such heading',
+      'line 6: links.md#50% has a malformed % escape in its anchor',
+    ]);
   });
 });

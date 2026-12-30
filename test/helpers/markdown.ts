@@ -78,7 +78,8 @@ export function markdownTables(markdown: string): MarkdownTable[] {
 /**
  * Relative links in the Markdown file at `file` that do not resolve: a missing file or folder, or an
  * anchor that no heading of the target Markdown file has. Links with a scheme (`https:`, `mailto:`) are
- * not checked, and neither are anchors into files that are not Markdown.
+ * not checked, and neither are anchors into files that are not Markdown. An anchor with a malformed
+ * `%` escape is reported, not thrown.
  */
 export function brokenLinks(file: URL): string[] {
   const problems: string[] = [];
@@ -86,12 +87,22 @@ export function brokenLinks(file: URL): string[] {
     if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
     const hash = target.indexOf('#');
     const path = hash < 0 ? target : target.slice(0, hash);
-    const anchor = hash < 0 ? '' : decodeURIComponent(target.slice(hash + 1));
+    const anchor = hash < 0 ? '' : decodeAnchor(target.slice(hash + 1));
     const resolved = path === '' ? file : new URL(path, file);
-    if (!existsSync(resolved)) problems.push(`line ${line}: ${target} does not exist`);
+    if (anchor === undefined) problems.push(`line ${line}: ${target} has a malformed % escape in its anchor`);
+    else if (!existsSync(resolved)) problems.push(`line ${line}: ${target} does not exist`);
     else if (anchor !== '' && resolved.pathname.endsWith('.md') && !headingAnchors(readFileSync(resolved, 'utf8')).has(anchor)) {
       problems.push(`line ${line}: ${target} has no such heading`);
     }
   }
   return problems;
+}
+
+/** A link anchor with its `%` escapes decoded, or `undefined` when one is malformed (such as `#50%`). */
+function decodeAnchor(anchor: string): string | undefined {
+  try {
+    return decodeURIComponent(anchor);
+  } catch {
+    return undefined;
+  }
 }
