@@ -2,9 +2,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseYaml } from 'forge-core/config';
+import { DEFAULT_SCOPE_OPTIONS } from './checks/scope.ts';
 import { MAX_POLICY_BYTES, POLICY_PATH } from './collect/policy.ts';
+import { MAX_ISSUES_FETCHED } from './pipeline.ts';
 import { CHECK_NAMES, DEFAULT_POLICY, MAX_IGNORED_USERS, MAX_LABEL_LENGTH, MAX_WEIGHT, PENALTY_WEIGHTS, parsePolicy, type Weights } from './policy.ts';
-import { BASE_SCORE } from './score.ts';
+import { BASE_SCORE, scoreChecks, signalChecks } from './score.ts';
 import { brokenLinks, headingAnchors, markdownLinks, markdownTables, type MarkdownTable } from '../test/helpers/markdown.ts';
 
 // docs/scoring.md and docs/policy.md describe the code; these tests fail when the pages drift from it.
@@ -46,6 +48,9 @@ function rowFor(rows: readonly (readonly string[])[], key: string): readonly str
 
 const weightNames = Object.keys(DEFAULT_POLICY.weights) as (keyof Weights)[];
 
+/** True when `parsePolicy` accepts `input`. */
+const accepts = (input: unknown): boolean => parsePolicy(input).ok;
+
 describe('docs/policy.md', () => {
   const rows = rowsOf(policy, 'Key');
   const options = leaves(DEFAULT_POLICY);
@@ -71,6 +76,29 @@ describe('docs/policy.md', () => {
     assert.match(rowFor(rows, 'external.ignoreUsers')[2] ?? '', new RegExp(`0 to ${MAX_IGNORED_USERS} GitHub logins`));
     assert.ok(policy.includes(`at most ${MAX_POLICY_BYTES / 1024} KiB`), 'the size cap');
     assert.ok(policy.startsWith(`# \`${POLICY_PATH}\``), 'the file name');
+    assert.ok(policy.includes(`starting score of ${BASE_SCORE}.`), 'the base score');
+  });
+
+  // These ranges have no exported constant, so the validator itself is asked where they end.
+  it('gives each threshold the range the validator allows', () => {
+    for (const key of ['review-now', 'needs-info'] as const) {
+      assert.match(rowFor(rows, `thresholds.${key}`)[2] ?? '', /^0 to 100\b/, `range of thresholds.${key}`);
+      // review-now must stay above needs-info, so each end is tried with the other threshold out of the way.
+      const other = key === 'review-now' ? { 'needs-info': 0 } : { 'review-now': 100 };
+      assert.ok(accepts({ thresholds: { ...other, [key]: key === 'review-now' ? 100 : 0 } }), `thresholds.${key} at its end`);
+      assert.ok(!accepts({ thresholds: { ...other, [key]: key === 'review-now' ? 101 : -1 } }), `thresholds.${key} past its end`);
+    }
+    assert.ok(accepts({ thresholds: { 'review-now': 1, 'needs-info': 0 } }), 'needs-info at 0');
+    assert.ok(!accepts({ thresholds: { 'review-now': 100, 'needs-info': 101 } }), 'needs-info over 100');
+  });
+
+  it('gives external.associations the list length the validator allows', () => {
+    const all = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE'];
+    const range = rowFor(rows, 'external.associations')[2] ?? '';
+    assert.match(range, new RegExp(`^A list of 1 to ${all.length} of ${all.map(code).join(', ')};`));
+    assert.ok(!accepts({ external: { associations: [] } }), 'an empty list');
+    assert.ok(accepts({ external: { associations: all } }), 'every association');
+    assert.ok(!accepts({ external: { associations: [...all, 'NONE'] } }), 'one entry too many');
   });
 
   it('has an example that parses and validates', () => {
@@ -105,6 +133,41 @@ describe('docs/scoring.md', () => {
     assert.equal(rowFor(rows, 'review-now')[1], `${t['review-now']} or more`);
     assert.equal(rowFor(rows, 'needs-info')[1], `${t['needs-info']} to ${t['review-now'] - 1}`);
     assert.equal(rowFor(rows, 'low-evidence')[1], `below ${t['needs-info']}`);
+  });
+
+  it('states the limits the checks use', () => {
+    const { maxReviewableLines, maxFiles } = DEFAULT_SCOPE_OPTIONS;
+    const scope = rowFor(rowsOf(scoring, 'Check'), 'scope')[3] ?? '';
+    assert.ok(scope.includes(`over ${maxReviewableLines.toLocaleString('en-US')} reviewable lines`), 'large-diff line limit');
+    assert.ok(scope.includes(`or ${maxFiles} files`), 'large-diff file limit');
+    assert.ok(rowFor(rowsOf(scoring, 'Check'), 'match')[3]?.includes(`at most ${MAX_ISSUES_FETCHED} are fetched`), 'issues fetched');
+  });
+
+  it('works the example out as scoreChecks does', () => {
+    const t = DEFAULT_POLICY.thresholds;
+    const checks = signalChecks({
+      linkedIssues: [{ owner: 'o', repo: 'r', number: 1, strength: 'closing' }],
+      issueMatch: 0.6,
+      tests: { added: [{ path: 'test/a.test.ts', change: 'added' }], modified: [], deleted: [], newlySkipped: [], assertionsWeakened: [] },
+      ci: 'passing',
+      churn: [{ kind: 'lockfile-without-manifest', message: 'lockfile changed without its manifest', evidence: [] }],
+    }).filter((c) => c.points !== 0);
+    const score = scoreChecks(checks);
+    const rows = rowsOf(scoring, 'Line');
+    const expected = [
+      `base|${BASE_SCORE}`,
+      ...score.breakdown.map((line) => `${code(line.id)}|${signed(line.points)}`),
+      `**score**|**${score.score}**, so ${code(score.priority)}`,
+    ];
+    assert.deepEqual(rows.map((r) => r.join('|')), expected);
+    const w = DEFAULT_POLICY.weights;
+    const intro =
+      `A PR that closes its issue (${signed(w.linkedIssue)}), matches it at 60% (${signed(w.issueMatch * 0.6)}), adds a test (${signed(w.testsAdded)})` +
+      ` and passes CI (${signed(w.ciPassing)}),\nbut also changes a lockfile without its manifest (${signed(w.unrelatedChurn)}):`;
+    assert.ok(scoring.includes(intro), 'the points in the example text');
+    assert.ok(scoring.includes(`So a 60% match gives ${signed(w.issueMatch * 0.6)}.`), 'the 60% match in the weights table');
+    assert.ok(scoring.includes(`would add the ${-w.unrelatedChurn} points back`), 'the churn points');
+    assert.ok(score.score >= t['review-now'], 'the example is review-now');
   });
 
   it('states the fairness rule', () => {
