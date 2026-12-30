@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CARD_MARKER, MAX_EVIDENCE_PER_CHECK, codeSpan, escapeText, renderCard } from './card.ts';
+import { CARD_MARKER, MAX_EVIDENCE_PER_CHECK, SCORING_DOC_URL, codeSpan, escapeText, renderCard } from './card.ts';
 import { parsePolicy } from './policy.ts';
 import { scoreChecks } from './score.ts';
 import type { CheckResult } from './types.ts';
@@ -38,6 +38,20 @@ describe('renderCard snapshots', () => {
       matchesSnapshot(priority, renderCard(input));
     });
   }
+});
+
+describe('scoring link', () => {
+  it('points at docs/scoring.md in this repository, which exists', () => {
+    const prefix = 'https://github.com/GaganBhayana/proof/blob/main/';
+    assert.ok(SCORING_DOC_URL.startsWith(prefix), SCORING_DOC_URL);
+    const path = SCORING_DOC_URL.slice(prefix.length);
+    assert.equal(path, 'docs/scoring.md');
+    assert.ok(existsSync(join(import.meta.dirname, '..', path)), `${path} is missing`);
+  });
+
+  it('is the footer link of every card', () => {
+    assert.ok(renderCard(reviewNowCard).includes(`[How the score works](${SCORING_DOC_URL})</sub>\n`));
+  });
 });
 
 describe('renderCard', () => {

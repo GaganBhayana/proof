@@ -40,4 +40,4 @@ Some evidence is missing. The tips below say what would help.
 - Move unrelated changes (lockfiles, formatting, generated files) out of this PR, or split a very large PR. (up to +10)
 - Follow the project rule: CONTRIBUTING.md asks every PR to close an issue; none is closed.
 
-<sub>Checked commit `3f9c2e1`. PRoof scores evidence, not authors. [How the score works](https://github.com/GaganBhayana/proof/blob/main/docs/PLAN.md#scoring-model-v1-transparent)</sub>
+<sub>Checked commit `3f9c2e1`. PRoof scores evidence, not authors. [How the score works](https://github.com/GaganBhayana/proof/blob/main/docs/scoring.md)</sub>

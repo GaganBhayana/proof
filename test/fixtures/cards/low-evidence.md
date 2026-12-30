@@ -51,4 +51,4 @@ PRoof found little evidence yet that this PR is ready. This is not a judgement o
 - Follow the project rule: No changelog entry &lt;\!-- proof:card --&gt; &lt;/details&gt; \$x\$ www&#8203;.evil.example
 - Follow the project rule: Source changed without tests.
 
-<sub>Checked commit `3f9c2e1`. PRoof scores evidence, not authors. [How the score works](https://github.com/GaganBhayana/proof/blob/main/docs/PLAN.md#scoring-model-v1-transparent)</sub>
+<sub>Checked commit `3f9c2e1`. PRoof scores evidence, not authors. [How the score works](https://github.com/GaganBhayana/proof/blob/main/docs/scoring.md)</sub>

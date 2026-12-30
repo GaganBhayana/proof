@@ -261,7 +261,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with the fake provider for a valid answer, invalid JSON (no section, reported), a made-up quote dropped, a budget refusal, prompt-injection text in the PR body kept as data, and `checks.summary: false`.
 
 ### PR-020a Scoring model and policy reference pages
-- Status: todo
+- Status: done (PR #41)
 - Size: S
 - Depends on: PR-007, PR-027
 - Goal: `docs/scoring.md` and `docs/policy.md`: every signal and weight, the thresholds, every `.proof.yml` key with its default and limits, and the fairness rule that AI authorship alone is never scored. Point the card's scoring link at the new page. Say plainly that `.proof.yml` is read only once PR-013b lands. (Split from PR-020.)
