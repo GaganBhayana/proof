@@ -74,6 +74,8 @@ GitHub webhook ──► forge-core app server ──► queue ──► PRoof p
 
 ## Scoring model (v1, transparent)
 
+The maintained reference for this model, with every check, weight and `.proof.yml` option, is [docs/scoring.md](scoring.md) and [docs/policy.md](policy.md); `src/docs.test.ts` keeps them in step with the code.
+
 Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped, or assertions weakened in a tests-only PR that links an issue (−30, once), CI passing (+10) or failing (−10), rules violated (−5 each, max −20; committed build output the project ignores or forbids costs −15 instead, inside the same cap), unrelated churn (−10), docs-only (+15: every changed file is docs, or the only other edits are typo fixes in comments, docstrings or prose strings, with test changes allowed only when they repeat the same word fixes; never with churn), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
 
 ## Evaluation
