@@ -14,7 +14,7 @@ export const MAX_SUMMARY_TEXT_LENGTH = 600;
 /** Quotes and file paths are cut to this many characters. */
 export const MAX_CODE_LENGTH = 120;
 /** Where the scoring model is documented. */
-export const SCORING_DOC_URL = 'https://github.com/GaganBhayana/proof/blob/main/docs/PLAN.md#scoring-model-v1-transparent';
+export const SCORING_DOC_URL = 'https://github.com/GaganBhayana/proof/blob/main/docs/scoring.md';
 
 /** What {@link renderCard} needs. Pass the same checks that produced `score`. */
 export interface CardInput {

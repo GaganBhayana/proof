@@ -35,4 +35,4 @@ The evidence supports reviewing this PR now.
 
 Nothing to add: this PR has the evidence PRoof looks for.
 
-<sub>Checked commit `3f9c2e1`. PRoof scores evidence, not authors. [How the score works](https://github.com/GaganBhayana/proof/blob/main/docs/PLAN.md#scoring-model-v1-transparent)</sub>
+<sub>Checked commit `3f9c2e1`. PRoof scores evidence, not authors. [How the score works](https://github.com/GaganBhayana/proof/blob/main/docs/scoring.md)</sub>
