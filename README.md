@@ -10,6 +10,12 @@ Verified PR triage for maintainers. PRoof checks whether a pull request does wha
 
 PRoof can run as a GitHub Action with the job's `GITHUB_TOKEN`: see [docs/github-action.md](docs/github-action.md) for the workflow and inputs.
 
+## How the score works
+
+Each card's score is a sum of documented points, and AI authorship alone is never scored: see
+[docs/scoring.md](docs/scoring.md) for every signal, weight and threshold. A repository tunes them in
+`.proof.yml`; every option, its default and its limits are in [docs/policy.md](docs/policy.md).
+
 ## Development
 
 Requires Node 22.18 or newer. No build step is needed for development: Node runs the TypeScript sources directly.
