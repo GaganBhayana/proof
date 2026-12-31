@@ -7,7 +7,7 @@ import { MAX_POLICY_BYTES, POLICY_PATH } from './collect/policy.ts';
 import { MAX_ISSUES_FETCHED } from './pipeline.ts';
 import { CHECK_NAMES, DEFAULT_POLICY, MAX_IGNORED_USERS, MAX_LABEL_LENGTH, MAX_WEIGHT, PENALTY_WEIGHTS, parsePolicy, type Weights } from './policy.ts';
 import { BASE_SCORE, scoreChecks, signalChecks } from './score.ts';
-import { parseDataset, triage, type EvalCase } from '../eval/harness.ts';
+import { LAUNCH_BAR, parseDataset, triage, type EvalCase } from '../eval/harness.ts';
 import { brokenLinks, firstCodeBlock, headingAnchors, markdownLinks, markdownPages, markdownTables, type MarkdownTable } from '../test/helpers/markdown.ts';
 
 // docs/scoring.md and docs/policy.md describe the code; these tests fail when the pages drift from it.
@@ -223,6 +223,27 @@ describe('docs/quick-start.md', () => {
     assert.equal(blocks.length, 1);
     const parsed = parseYaml(blocks[0] ?? '');
     assert.ok(parsed.ok && accepts(parsed.value));
+  });
+
+  it('states the starting score, the bot default and an Action input that exist', () => {
+    assert.ok(quickStart.includes(`The score starts at ${BASE_SCORE} `), 'starting score');
+    assert.equal(DEFAULT_POLICY.external.includeBots, false);
+    assert.ok(quickStart.includes(code('external.includeBots')), 'bots skipped by default');
+    const action = parseYaml(read('action.yml'));
+    assert.ok(action.ok);
+    const inputs = (action.value as { inputs?: Record<string, unknown> }).inputs ?? {};
+    for (const [, input] of quickStart.matchAll(/`([a-z-]+): false` input/g)) assert.ok(input !== undefined && input in inputs, `${input} is not an input`);
+    assert.ok(quickStart.includes('`check-run: false` input'));
+  });
+});
+
+describe('docs/faq.md', () => {
+  const faq = read('docs/faq.md');
+  const pct = (fraction: number): string => `${Number((fraction * 100).toFixed(2))}%`;
+
+  it('quotes the launch bar the eval checks', () => {
+    assert.ok(faq.includes(`must stay under ${pct(LAUNCH_BAR.maxFirstTimeFalsePositiveRate)}`), 'first-time false positive limit');
+    assert.ok(faq.includes(`\`review-now\` precision above ${pct(LAUNCH_BAR.minReviewNowPrecision)}`), 'review-now precision limit');
   });
 });
 
