@@ -1,14 +1,28 @@
 # PRoof
 
+[![ci](https://github.com/GaganBhayana/proof/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GaganBhayana/proof/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Node 22.18+](https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg)](package.json)
+![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)
+
 **Don't guess whether a PR is slop. Check.**
 
-Verified PR triage for maintainers. PRoof checks whether a pull request does what it claims: linked issue, diff scope, tests, CI, your CONTRIBUTING rules and an optional before/after reproduction. Then it posts one evidence card with a priority. It never auto-closes by default.
+Verified PR triage for maintainers. PRoof checks whether a pull request does what it claims: linked issue, diff scope, tests, CI and your CONTRIBUTING rules, with an optional before/after reproduction to come (**Planned (PR-018)**). Then it posts one evidence card with a priority. It never auto-closes by default.
 
 > Status: pre-alpha, built in public. Follow progress in [docs/TASKS.md](docs/TASKS.md); the full plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Use it in a workflow
 
-PRoof can run as a GitHub Action with the job's `GITHUB_TOKEN`: see [docs/github-action.md](docs/github-action.md) for the workflow and inputs.
+PRoof can run as a GitHub Action with the job's `GITHUB_TOKEN`. Start with the
+[quick start](docs/quick-start.md); [docs/github-action.md](docs/github-action.md) has the full
+workflow and inputs. Contributors wondering how they are scored can read the
+[fairness FAQ](docs/faq.md).
+
+## Screenshots
+
+> **Placeholder.** Screenshots of the evidence card, the priority labels and the check run will be
+> taken from the demo repository's PRs once it exists (Planned: see the
+> [demo repository plan](docs/PLAN.md#demo-repository-plan)). No screenshot is shown until then.
 
 ## How the score works
 
