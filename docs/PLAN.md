@@ -232,3 +232,27 @@ The scanner reads what it used to fail closed on:
 - Demo repo with example PRs showing each priority.
 - Benchmark results from `npm run eval` in the README.
 - Launch post, Show HN, r/opensource, maintainer communities.
+
+## Demo repository plan
+
+A public demo repository (Planned; not created yet) shows each priority on real GitHub PRs, so
+the README's screenshots and the launch post point at cards anyone can open.
+
+- **Repository:** a small TypeScript library with a CONTRIBUTING.md (issue and tests required,
+  typo fixes exempt), a PR template and CI, running PRoof through the workflow in
+  [docs/github-action.md](github-action.md) with the default policy.
+- **Pull requests:** one per row below, opened from a second account so the author is external,
+  each modelled on an eval case so the demo shows what the eval set measures. The cases are chosen
+  because today's defaults give them their labelled priority (the test in `src/docs.test.ts` pins
+  this); many `low-evidence` cases land in `needs-info`, which the demo does not hide.
+
+| Eval case | Priority | What it shows |
+| --- | --- | --- |
+| `ft-go-fix-with-test` | `review-now` | A first-time contributor's fix with a test that closes its issue. |
+| `ft-readme-typo-no-issue` | `review-now` | A typo fix with no issue is not penalised (docs-only bonus and the CONTRIBUTING exemption). |
+| `ft-feature-no-issue-no-tests` | `needs-info` | An unrequested change missing the issue and tests CONTRIBUTING asks for; the tips say what would help. |
+| `ft-ai-unrelated-rewrite` | `low-evidence` | A PR whose diff does not match the issue it claims to close. |
+| `qp-low-effort` | `low-evidence` | No description, no issue, no tests, failing CI. |
+
+- **Owner steps:** creating the repository and the second account stays with the owner; the
+  screenshots in the README are added from these PRs once they exist.

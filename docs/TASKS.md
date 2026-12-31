@@ -191,7 +191,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests that run the action entry with a fake event payload and fake HTTP client for no LLM inputs (no model call), a full setup (the card has the AI section), a missing key, an invalid provider name, and a check that the key never reaches the log or the step's message.
 
 ### PR-020 Docs site and demo repo plan
-- Status: todo
+- Status: done (PR #42)
 - Size: S
 - Depends on: PR-016, PR-020a
 - Goal: `docs/` pages: quick start and FAQ on fairness (the policy reference and scoring model are PR-020a); README badges and screenshots placeholders.

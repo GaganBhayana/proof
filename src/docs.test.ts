@@ -7,7 +7,8 @@ import { MAX_POLICY_BYTES, POLICY_PATH } from './collect/policy.ts';
 import { MAX_ISSUES_FETCHED } from './pipeline.ts';
 import { CHECK_NAMES, DEFAULT_POLICY, MAX_IGNORED_USERS, MAX_LABEL_LENGTH, MAX_WEIGHT, PENALTY_WEIGHTS, parsePolicy, type Weights } from './policy.ts';
 import { BASE_SCORE, scoreChecks, signalChecks } from './score.ts';
-import { brokenLinks, headingAnchors, markdownLinks, markdownTables, type MarkdownTable } from '../test/helpers/markdown.ts';
+import { LAUNCH_BAR, parseDataset, triage, type EvalCase } from '../eval/harness.ts';
+import { brokenLinks, firstCodeBlock, headingAnchors, markdownLinks, markdownPages, markdownTables, type MarkdownTable } from '../test/helpers/markdown.ts';
 
 // docs/scoring.md and docs/policy.md describe the code; these tests fail when the pages drift from it.
 
@@ -175,12 +176,94 @@ describe('docs/scoring.md', () => {
   });
 });
 
-describe('links in the reference pages', () => {
-  for (const page of ['docs/scoring.md', 'docs/policy.md', 'README.md']) {
+// The link check CI runs (through `npm run check`): README.md and every page under docs/.
+describe('links in README.md and docs/', () => {
+  const pages = markdownPages(root);
+
+  it('covers the README and every docs page', () => {
+    for (const page of ['README.md', 'docs/scoring.md', 'docs/policy.md', 'docs/quick-start.md', 'docs/faq.md', 'docs/github-action.md', 'docs/PLAN.md']) {
+      assert.ok(pages.includes(page), `${page} is not checked`);
+    }
+  });
+
+  for (const page of pages) {
     it(`${page} has no broken relative links or anchors`, () => {
       assert.deepEqual(brokenLinks(new URL(page, root)), []);
     });
   }
+
+  it('labels as Planned only tasks that are not done', () => {
+    const tasks = read('docs/TASKS.md');
+    for (const page of pages.filter((p) => p !== 'docs/TASKS.md')) {
+      for (const [, id] of read(page).matchAll(/Planned \((PR-[0-9]+[a-z]?)\)/g)) {
+        const status = new RegExp(`^### ${id} [^\\n]*\\n- Status: (\\S+)`, 'm').exec(tasks)?.[1];
+        assert.ok(status !== undefined, `${page}: ${id} is not in docs/TASKS.md`);
+        assert.notEqual(status, 'done', `${page}: ${id} is done but still labelled Planned`);
+      }
+    }
+  });
+});
+
+describe('docs/quick-start.md', () => {
+  const quickStart = read('docs/quick-start.md');
+
+  it('shows the same workflow as the Action guide', () => {
+    const workflow = firstCodeBlock(read('docs/github-action.md'), 'yaml');
+    assert.ok(workflow !== undefined && workflow.includes('uses: GaganBhayana/proof@main'));
+    assert.equal(firstCodeBlock(quickStart, 'yaml'), workflow);
+  });
+
+  it('names the default labels and the triaged associations', () => {
+    for (const label of Object.values(DEFAULT_POLICY.labels)) assert.ok(quickStart.includes(code(label)), label);
+    for (const association of DEFAULT_POLICY.external.associations) assert.ok(quickStart.includes(code(association)), association);
+  });
+
+  it('has a .proof.yml example the policy accepts', () => {
+    const blocks = [...quickStart.matchAll(/```yaml\n(# \.proof\.yml\n[\s\S]*?)```/g)].map((m) => m[1] ?? '');
+    assert.equal(blocks.length, 1);
+    const parsed = parseYaml(blocks[0] ?? '');
+    assert.ok(parsed.ok && accepts(parsed.value));
+  });
+
+  it('states the starting score, the bot default and an Action input that exist', () => {
+    assert.ok(quickStart.includes(`The score starts at ${BASE_SCORE} `), 'starting score');
+    assert.equal(DEFAULT_POLICY.external.includeBots, false);
+    assert.ok(quickStart.includes(code('external.includeBots')), 'bots skipped by default');
+    const action = parseYaml(read('action.yml'));
+    assert.ok(action.ok);
+    const inputs = (action.value as { inputs?: Record<string, unknown> }).inputs ?? {};
+    for (const [, input] of quickStart.matchAll(/`([a-z-]+): false` input/g)) assert.ok(input !== undefined && input in inputs, `${input} is not an input`);
+    assert.ok(quickStart.includes('`check-run: false` input'));
+  });
+});
+
+describe('docs/faq.md', () => {
+  const faq = read('docs/faq.md');
+  const pct = (fraction: number): string => `${Number((fraction * 100).toFixed(2))}%`;
+
+  it('quotes the launch bar the eval checks', () => {
+    assert.ok(faq.includes(`must stay under ${pct(LAUNCH_BAR.maxFirstTimeFalsePositiveRate)}`), 'first-time false positive limit');
+    assert.ok(faq.includes(`\`review-now\` precision above ${pct(LAUNCH_BAR.minReviewNowPrecision)}`), 'review-now precision limit');
+  });
+});
+
+describe('demo repository plan in docs/PLAN.md', () => {
+  it('names eval cases that today\'s defaults give the stated priority', () => {
+    const plan = read('docs/PLAN.md');
+    const section = plan.slice(plan.indexOf('## Demo repository plan'));
+    const rows = rowsOf(section, 'Eval case');
+    const dataset = parseDataset(read('eval/dataset.jsonl'));
+    assert.ok(dataset.ok);
+    const cases: readonly EvalCase[] = dataset.cases;
+    const priorities = new Set(rows.map((r) => r[1]));
+    for (const priority of ['review-now', 'needs-info', 'low-evidence']) assert.ok(priorities.has(code(priority)), `no ${priority} example`);
+    for (const [id, priority] of rows) {
+      const c = cases.find((x) => code(x.id) === id);
+      assert.ok(c, `${id} is not an eval case`);
+      assert.equal(code(c.expected), priority, `${id} label`);
+      assert.equal(code(triage(c).priority), priority, `${id} as triaged today`);
+    }
+  });
 });
 
 describe('markdown helpers', () => {
@@ -202,6 +285,17 @@ describe('markdown helpers', () => {
       { header: ['A', 'B'], rows: [['`x`', 'a \\| b']] },
       { header: ['C'], rows: [] },
     ]);
+  });
+
+  it('lists the README and every Markdown page under docs/, sorted', () => {
+    assert.deepEqual(markdownPages(new URL('test/fixtures/site/', root)), ['README.md', 'docs/b.md', 'docs/guides/a.md']);
+  });
+
+  it('finds the first code block with an exact info string', () => {
+    const md = ['```yamlx', 'no', '```', '````yaml', 'a: 1', '```', 'b: 2', '````', '```yaml', 'c: 3', '```'].join('\n');
+    assert.equal(firstCodeBlock(md, 'yaml'), 'a: 1\n```\nb: 2');
+    assert.equal(firstCodeBlock(md, 'sh'), undefined);
+    assert.equal(firstCodeBlock('```yaml\nunclosed', 'yaml'), undefined);
   });
 
   it('reports a missing file, a missing anchor and a malformed anchor escape', () => {
