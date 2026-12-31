@@ -43,7 +43,8 @@ PR's code; it reads the PR and your rule files through the GitHub API.
 
 PRoof triages PRs from external authors only: by default GitHub's `CONTRIBUTOR`,
 `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER` and `NONE` associations. Your own PRs as owner, member or
-collaborator are skipped, so test it with a PR from another account, or change
+collaborator are skipped, and so are bot accounts such as Dependabot unless you set
+[`external.includeBots`](policy.md#external). Test it with a PR from another account, or change
 [`external`](policy.md#external) for the trial.
 
 On each triaged PR you get:
@@ -78,7 +79,9 @@ labels:
   review-now: "triage: ready"
 ```
 
-An invalid file stops the run without posting anything, and the step's log says why.
+An invalid file stops the run without posting anything: the step fails with `invalid .proof.yml`,
+or `collector policy failed` when the file does not parse or is too large. Neither message names
+the key, so check the file against the [policy reference](policy.md).
 
 ## 5. Add an AI summary (optional)
 

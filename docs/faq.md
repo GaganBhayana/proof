@@ -31,9 +31,13 @@ whether the author is new.
 
 ## I fixed a typo without opening an issue. Am I penalised?
 
-A docs-only or typo-fix PR cannot earn the linked-issue and tests points, so PRoof gives it the
-`scope.docs-only` bonus instead. A CONTRIBUTING rule such as "open an issue first" is skipped for
-such a PR when the same file exempts typo or docs fixes. See `weights.docsOnly` in
+Without an issue, a docs-only or typo-fix PR cannot earn the linked-issue points, and it has no
+code to test, so PRoof gives it the `scope.docs-only` bonus instead. A CONTRIBUTING rule such as
+"open an issue first" passes for such a PR, with the exemption quoted as evidence, when the
+project exempts these fixes next to the rule: in the same section, within a few sentences of it
+("typo fixes don't need an issue"). An exemption for typo fixes covers a PR that only fixes typos;
+one for documentation changes covers a PR whose every changed file is a document. An exemption
+written elsewhere in the file is not read as one. See `weights.docsOnly` in
 [Signals and weights](scoring.md#signals-and-weights) and the `rules` row in [Checks](scoring.md#checks).
 
 ## How do you know the defaults are fair?
@@ -70,6 +74,7 @@ sandbox that isolates the code.
 ## Is my pull request sent to an AI model?
 
 Only if the maintainer who runs PRoof sets up a model key for the optional AI summary. The PR's
-title, body and patches are then sent as fenced data, and the summary is informational: it never
+title, description, changed file paths and patches, each cut to a fixed size, are then sent as
+fenced data to the model provider that maintainer chose. The summary is informational: it never
 changes the score or the priority. A repository can turn it off with `checks: { summary: false }`.
 See [AI change summary](github-action.md#ai-change-summary-optional).
