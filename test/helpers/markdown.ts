@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 /** An inline link or image target found in Markdown, with its 1-based line. */
 export interface MarkdownLink {
@@ -105,4 +105,29 @@ function decodeAnchor(anchor: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The Markdown pages a link check covers under `root`: `README.md` and every `.md` file in `docs/`
+ * and its subfolders, as paths relative to `root`, sorted.
+ */
+export function markdownPages(root: URL): string[] {
+  const docs = readdirSync(new URL('docs/', root), { recursive: true, encoding: 'utf8' })
+    .filter((path) => path.endsWith('.md'))
+    .map((path) => `docs/${path.split('\\').join('/')}`);
+  return ['README.md', ...docs.sort()];
+}
+
+/** The body of the first fenced code block in `markdown` whose info string is exactly `lang`, or `undefined`. */
+export function firstCodeBlock(markdown: string, lang: string): string | undefined {
+  const lines = markdown.split('\n');
+  const start = lines.findIndex((line) => FENCE.test(line) && line.trim().replace(/^[`~]+/, '').trim() === lang);
+  const marker = FENCE.exec(lines[start] ?? '')?.[1];
+  if (marker === undefined) return undefined;
+  const closes = (line: string): boolean => {
+    const m = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+    return m !== undefined && m[0] === marker[0] && m.length >= marker.length;
+  };
+  const end = lines.findIndex((line, i) => i > start && closes(line));
+  return end < 0 ? undefined : lines.slice(start + 1, end).join('\n');
 }
