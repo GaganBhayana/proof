@@ -167,8 +167,14 @@ describe('docs/scoring.md', () => {
       ` and passes CI (${signed(w.ciPassing)}),\nbut also changes a lockfile without its manifest (${signed(w.unrelatedChurn)}):`;
     assert.ok(scoring.includes(intro), 'the points in the example text');
     assert.ok(scoring.includes(`So a 60% match gives ${signed(w.issueMatch * 0.6)}.`), 'the 60% match in the weights table');
-    assert.ok(scoring.includes(`would add the ${-w.unrelatedChurn} points back`), 'the churn points');
-    assert.ok(score.score >= t['review-now'], 'the example is review-now');
+    const without = scoreChecks(checks.filter((c) => c.id !== 'scope.churn'));
+    assert.ok(
+      scoring.includes(`would add the ${-w.unrelatedChurn} points back, for ${without.score} and ${code(without.priority)}; the\ncard's tips say so.`),
+      'the churn points and the score without churn',
+    );
+    // The example shows what churn costs: a PR that would be review-now without it is not.
+    assert.ok(score.score < t['review-now'], 'the example is below review-now');
+    assert.ok(without.score >= t['review-now'], 'the example is review-now without churn');
   });
 
   it('states the fairness rule', () => {

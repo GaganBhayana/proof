@@ -375,6 +375,33 @@ describe('dataset', () => {
     assert.equal(predictions.length, 40);
     assert.ok(predictions.every((p) => PRIORITIES.includes(p.predicted) && p.score >= 0 && p.score <= 100));
   });
+
+  it('brings three churn-only PRs to low-evidence with churn at -20 and wrongs no newcomer (PR-029)', () => {
+    assert.ok(parsed.ok);
+    const earlier = { ...DEFAULT_POLICY, weights: { ...DEFAULT_POLICY.weights, unrelatedChurn: -10 } };
+    for (const id of ['qp-lockfile-only', 'qp-formatting-churn', 'reg-ai-large-refactor-no-issue']) {
+      const c = byId(id);
+      assert.equal(c.expected, 'low-evidence', id);
+      assert.equal(triage(c, earlier).priority, 'needs-info', id);
+      assert.equal(triage(c).priority, 'low-evidence', id);
+      // At least 5 points under the threshold, so the gain does not rest on a single point.
+      assert.ok(triage(c).score <= DEFAULT_POLICY.thresholds['needs-info'] - 5, id);
+    }
+    // PRs whose churn comes with a real fix stay needs-info, at least 10 points clear of low-evidence.
+    for (const id of ['go-large-refactor', 'qp-commits-dist', 'ft-ai-fix-with-reformat-churn']) {
+      const { score, priority } = triage(byId(id));
+      assert.equal(priority, 'needs-info', id);
+      assert.ok(score >= DEFAULT_POLICY.thresholds['needs-info'] + 10, id);
+    }
+    const before = evaluate(predict(parsed.cases, earlier));
+    const after = evaluate(predict(parsed.cases));
+    assert.deepEqual(after.firstTime.ids, []);
+    assert.ok(after.firstTime.falsePositives <= before.firstTime.falsePositives);
+    const reviewNow = (m: typeof after) => m.perClass.find((x) => x.priority === 'review-now');
+    assert.deepEqual([reviewNow(after)?.truePositives, reviewNow(after)?.falsePositives], [reviewNow(before)?.truePositives, reviewNow(before)?.falsePositives]);
+    assert.deepEqual([before.correct, after.correct], [29, 32]);
+    assert.equal(launchBar(after).passed, true);
+  });
 });
 
 describe('eval/run.ts', () => {

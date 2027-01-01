@@ -64,12 +64,13 @@ its breakdown.
 | `weights.ruleViolation` | -5 | `rules.<rule>` | Each broken project rule. |
 | `weights.buildOutput` | -15 | `rules.no-build-output` | Committed build output the project ignores or forbids. Replaces `ruleViolation` for that rule. |
 | `weights.rulesTotalMin` | -20 | `rules` | The floor for the sum of all rule results, so many broken rules cannot sink a PR alone. |
-| `weights.unrelatedChurn` | -10 | `scope.churn` | The diff has unrelated churn. |
+| `weights.unrelatedChurn` | -20 | `scope.churn` | The diff has unrelated churn. |
 | `weights.docsOnly` | +15 | `scope.docs-only` | The PR only changes docs or fixes typos. It stands in for the linked-issue and tests points such a PR cannot earn. |
 | `weights.reproVerified` | +20 | `reproduce` | **Planned (PR-018).** The repro from the linked issue fails on the base commit and passes on the head commit. |
 
 These defaults were chosen against the labelled eval set (`npm run eval`); the measurements behind
-them are in [the plan](PLAN.md#default-weights-re-tuned-pr-027-18-dec-2026).
+them are in the plan: [the re-tune](PLAN.md#default-weights-re-tuned-pr-027-18-dec-2026) and
+[the churn weight](PLAN.md#unrelated-churn-weight-decided-pr-029-1-jan-2027).
 
 ## Checks
 
@@ -90,7 +91,7 @@ A check that is off adds no result, no points and no tips.
 ## Example
 
 A PR that closes its issue (+10), matches it at 60% (+9), adds a test (+10) and passes CI (+10),
-but also changes a lockfile without its manifest (-10):
+but also changes a lockfile without its manifest (-20):
 
 | Line | Points |
 | --- | --- |
@@ -99,7 +100,8 @@ but also changes a lockfile without its manifest (-10):
 | `match` | +9 |
 | `tests.added` | +10 |
 | `ci` | +10 |
-| `scope.churn` | -10 |
-| **score** | **79**, so `review-now` |
+| `scope.churn` | -20 |
+| **score** | **69**, so `needs-info` |
 
-Moving the lockfile change out of the PR would add the 10 points back; the card's tips say so.
+Moving the lockfile change out of the PR would add the 20 points back, for 89 and `review-now`; the
+card's tips say so.

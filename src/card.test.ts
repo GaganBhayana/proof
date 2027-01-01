@@ -93,7 +93,7 @@ describe('renderCard', () => {
   });
 
   it('notes a clamped score', () => {
-    assert.ok(renderCard(lowEvidenceCard).includes('| **score** | **0** | raw −15, kept within 0–100 |'));
+    assert.ok(renderCard(lowEvidenceCard).includes('| **score** | **0** | raw −25, kept within 0–100 |'));
     assert.ok(renderCard(reviewNowCard).includes('| **score** | **92** |  |'));
   });
 

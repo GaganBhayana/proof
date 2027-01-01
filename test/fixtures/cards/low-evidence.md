@@ -12,9 +12,9 @@ PRoof found little evidence yet that this PR is ready. This is not a judgement o
 | tests.added | 0 | No test changes |
 | tests.removed-or-skipped | −30 | Deletes or skips tests \(2\) |
 | ci | −10 | CI is failing |
-| scope.churn | −10 | 7 generated files changed |
+| scope.churn | −20 | 7 generated files changed |
 | rules | −15 | Breaks 3 project rule\(s\) |
-| **score** | **0** | raw −15, kept within 0–100 |
+| **score** | **0** | raw −25, kept within 0–100 |
 
 <details>
 <summary>Check details (9)</summary>
@@ -26,7 +26,7 @@ PRoof found little evidence yet that this PR is ready. This is not a judgement o
   - Test file deleted in `src/parser.test.ts`
   - New skip marker .skip\( in `src/<img src=x onerror=alert(1)>.test.ts` line 7: ````it.skip('x', () => {}) // <!​-- proof:card --> `` ``` @maintainer see #99````
 - ❌ **ci** (−10): CI is failing
-- ❌ **scope.churn** (−10): 7 generated files changed
+- ❌ **scope.churn** (−20): 7 generated files changed
   - Generated file changed in `dist/chunk-0.js`
   - Generated file changed in `dist/chunk-1.js`
   - Generated file changed in `dist/chunk-2.js`
@@ -44,9 +44,9 @@ PRoof found little evidence yet that this PR is ready. This is not a judgement o
 
 - Restore the deleted or skipped tests, or explain in the description why they must go. (up to +30)
 - Fix the failing CI checks. (up to +20)
+- Move unrelated changes (lockfiles, formatting, generated files) out of this PR, or split a very large PR. (up to +20)
 - Link the issue this PR fixes with a closing keyword in the description, for example `Fixes #123`. (up to +10)
 - Add or update a test that covers the change. (up to +10)
-- Move unrelated changes (lockfiles, formatting, generated files) out of this PR, or split a very large PR. (up to +10)
 - Follow the project rule: 1 of 1 commit lack a Signed-off-by line \(use git commit -s\).
 - Follow the project rule: No changelog entry &lt;\!-- proof:card --&gt; &lt;/details&gt; \$x\$ www&#8203;.evil.example
 - Follow the project rule: Source changed without tests.

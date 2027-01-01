@@ -153,7 +153,7 @@ describe('signalChecks', () => {
     assert.equal(byId.get('tests.removed-or-skipped')?.evidence.length, 2);
     assert.deepEqual(byId.get('scope.churn')?.evidence, [{ note: 'over 1000 lines' }]);
     const score = scoreChecks(checks);
-    assert.deepEqual([score.raw, score.score, score.priority], [-5, 0, 'low-evidence']);
+    assert.deepEqual([score.raw, score.score, score.priority], [-15, 0, 'low-evidence']);
   });
 
   it('scores weakened assertions through the removed-or-skipped weight, once', () => {
