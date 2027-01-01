@@ -85,7 +85,7 @@ to ignore a signal. When each weight applies is in [Signals and weights](scoring
 | `weights.ruleViolation` | `-5` | -100 to 0 (penalty) | Each broken project rule. |
 | `weights.buildOutput` | `-15` | -100 to 0 (penalty) | Committed build output, in place of `ruleViolation` for that rule. |
 | `weights.rulesTotalMin` | `-20` | -100 to 0 (penalty) | Floor for the total of all rule results. |
-| `weights.unrelatedChurn` | `-10` | -100 to 0 (penalty) | Unrelated churn (lockfiles, formatting, generated files, a very large diff). |
+| `weights.unrelatedChurn` | `-20` | -100 to 0 (penalty) | Unrelated churn (lockfiles, formatting, generated files, a very large diff). |
 | `weights.reproVerified` | `20` | 0 to 100 (bonus) | **Planned (PR-018).** The repro fails before the change and passes after. |
 | `weights.docsOnly` | `15` | 0 to 100 (bonus) | A docs-only or typo-fix PR. |
 

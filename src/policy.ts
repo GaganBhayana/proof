@@ -93,7 +93,8 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 /**
  * The policy used when `.proof.yml` is absent or leaves an option out. Matches docs/PLAN.md.
  * The weights were last re-tuned against the eval set in PR-027 (PLAN, "Default weights
- * re-tuned"); every one can be overridden under `weights` in `.proof.yml`.
+ * re-tuned") and PR-029 (`unrelatedChurn`, PLAN "Unrelated-churn weight decided"); every one
+ * can be overridden under `weights` in `.proof.yml`.
  */
 export const DEFAULT_POLICY: Policy = deepFreeze({
   checks: { 'linked-issue': true, match: true, scope: true, tests: true, rules: true, ci: true, reproduce: false, summary: true, provenance: true },
@@ -107,7 +108,7 @@ export const DEFAULT_POLICY: Policy = deepFreeze({
     ruleViolation: -5,
     buildOutput: -15,
     rulesTotalMin: -20,
-    unrelatedChurn: -10,
+    unrelatedChurn: -20,
     reproVerified: 20,
     docsOnly: 15,
   },

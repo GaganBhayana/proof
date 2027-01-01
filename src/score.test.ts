@@ -153,7 +153,27 @@ describe('signalChecks', () => {
     assert.equal(byId.get('tests.removed-or-skipped')?.evidence.length, 2);
     assert.deepEqual(byId.get('scope.churn')?.evidence, [{ note: 'over 1000 lines' }]);
     const score = scoreChecks(checks);
-    assert.deepEqual([score.raw, score.score, score.priority], [-5, 0, 'low-evidence']);
+    assert.deepEqual([score.raw, score.score, score.priority], [-15, 0, 'low-evidence']);
+  });
+
+  // docs/PLAN.md (PR-029): with churn at -20, a strong fix with churn needs a match of 19/30
+  // (about 63.3%) to reach review-now, because the raw score is rounded before the thresholds.
+  it('puts a strong fix with churn in review-now from a 64% match, not 63%', () => {
+    const fixWithChurn = (issueMatch: number) =>
+      scoreChecks(
+        signalChecks({
+          linkedIssues: [{ owner: 'acme', repo: 'widgets', number: 12, strength: 'closing' }],
+          issueMatch,
+          tests: { ...noTests, added: [{ path: 'test/a.test.ts', change: 'added' }] },
+          churn: [{ kind: 'lockfile-without-manifest', message: '1 lockfile changed', evidence: [] }],
+          ci: 'passing',
+        }),
+      );
+    const below = fixWithChurn(0.63);
+    const at = fixWithChurn(0.64);
+    assert.deepEqual([below.score, below.priority], [69, 'needs-info']);
+    assert.deepEqual([at.score, at.priority], [70, 'review-now']);
+    assert.equal(fixWithChurn(1).score, 75);
   });
 
   it('scores weakened assertions through the removed-or-skipped weight, once', () => {

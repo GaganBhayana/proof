@@ -24,10 +24,10 @@ export const reviewNowCard: CardInput = card({
   rules: [rule('issue-required', true, 'Links an issue as CONTRIBUTING.md asks.')],
 });
 
-/** Mentions its issue only, no tests, a stray lockfile and a broken rule. Scores 48. */
+/** Mentions its issue only, no tests, a stray lockfile and a broken rule. Scores 41. */
 export const needsInfoCard: CardInput = card({
   linkedIssues: [{ owner: 'acme', repo: 'widgets', number: 12, strength: 'mention' }],
-  issueMatch: 0.2,
+  issueMatch: 0.4,
   tests: { added: [], modified: [], deleted: [], newlySkipped: [], assertionsWeakened: [] },
   ci: 'passing',
   churn: [
@@ -46,7 +46,7 @@ export const needsInfoCard: CardInput = card({
 
 /**
  * Deletes and skips tests, CI red, churn and three broken rules, with hostile text in its
- * evidence (HTML, a fake marker, mentions, links, pipes, newlines, backticks). Raw −15, score 0.
+ * evidence (HTML, a fake marker, mentions, links, pipes, newlines, backticks). Raw −25, score 0.
  */
 export const lowEvidenceCard: CardInput = card({
   linkedIssues: [],
