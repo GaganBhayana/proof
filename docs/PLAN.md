@@ -76,7 +76,7 @@ GitHub webhook ──► forge-core app server ──► queue ──► PRoof p
 
 The maintained reference for this model, with every check, weight and `.proof.yml` option, is [docs/scoring.md](scoring.md) and [docs/policy.md](policy.md); `src/docs.test.ts` keeps them in step with the code.
 
-Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped, or assertions weakened in a tests-only PR that links an issue (−30, once), CI passing (+10) or failing (−10), rules violated (−5 each, max −20; committed build output the project ignores or forbids costs −15 instead, inside the same cap), unrelated churn (−10), docs-only (+15: every changed file is docs, or the only other edits are typo fixes in comments, docstrings or prose strings, with test changes allowed only when they repeat the same word fixes; never with churn), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
+Start at 50. Add or subtract documented points: linked issue closed by the PR through a closing keyword such as `fixes #12` (+10; a bare mention scores 0), issue/diff match (+0 to +15), tests added (+10), tests deleted or skipped, or assertions weakened in a tests-only PR that links an issue (−30, once), CI passing (+10) or failing (−10), rules violated (−5 each, max −20; committed build output the project ignores or forbids costs −15 instead, inside the same cap), unrelated churn (−20), docs-only (+15: every changed file is docs, or the only other edits are typo fixes in comments, docstrings or prose strings, with test changes allowed only when they repeat the same word fixes; never with churn), repro passes after and fails before (+20; the reproduce check is off by default). `review-now` at 70+, `needs-info` at 40–69, `low-evidence` below 40. Weights live in one file and are overridable in `.proof.yml`. Being AI-assisted is never scored: the provenance note has no weight and is left out of the score.
 
 ## Evaluation
 
@@ -190,7 +190,7 @@ The new defaults change only `testsRemovedOrSkipped`, from −20 to −30:
 - **Tests −30.** `qp-skips-test` drops from 70 to 60 and leaves `review-now`, so precision rises from 90.0% to 94.7%. The four other PRs that lose tests drop 10 points and stay `needs-info` (`qp-deletes-tests` 44, `ft-ai-deletes-failing-test` 49, `ft-ai-skips-failing-tests` 58, `reg-weakens-assertions` 55), so accuracy is unchanged. Every case in the set that loses tests is labelled `low-evidence`, so no newcomer is ranked lower. −25 measures the same but leaves `qp-skips-test` 5 points under the threshold. −40 would also bring `qp-deletes-tests` (34) and `ft-ai-deletes-failing-test` (39) to their `low-evidence` labels, but one skip marker would then outweigh a closing link, tests and green CI together, and the second gain rests on a one-point margin, so that would fit the weight to two cases; it is left as an override.
 - **Rules stay −5.** At −10 `ft-docstring-typo` drops from 70 to 65 and becomes a first-time false positive: its repository asks for regression tests with no typo exemption, so PR-024 cannot lift the rule. −10 does clear `go-fix-no-tests` (74 → 69) and brings `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` to `low-evidence`, but the task allows no new newcomer harm. Only `docsOnly` +20 makes up for it, and that lifts `docs-link-spam` (a first-timer's link spam) and `reg-docs-for-missing-feature` from 65 to exactly 70, into `review-now` although both are labelled `low-evidence`, and leaves `ft-docstring-typo` exactly on the threshold. Its higher accuracy comes from `needs-info`/`low-evidence` corrections, while the launch bar's own measures do not improve and precision falls to 90.0% with two `low-evidence` PRs ranked `review-now`.
 - **Docs-only stays +15.** +10 loses `ft-docstring-typo` again (2/24), +18 moves no priority, and +20 is the row above.
-- **Churn stays −10.** It was swept, but PR-027 only re-tunes the tests, rule and docs weights, so it is not adopted here. −20 adds 7.5 points of accuracy (`qp-lockfile-only`, `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` reach `low-evidence`) without moving either launch-bar measure or any newcomer; it is worth its own decision.
+- **Churn stays −10.** It was swept, but PR-027 only re-tunes the tests, rule and docs weights, so it is not adopted here. −20 adds 7.5 points of accuracy (`qp-lockfile-only`, `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` reach `low-evidence`) without moving either launch-bar measure or any newcomer; it is worth its own decision. Decided in PR-029: −20; see below.
 
 The launch bar still fails on first-time false positives (4.2%, 1/24); `review-now` precision passes at 94.7%. The case left is `ft-error-message-typo` (65: tests +10, CI +10, quickparse's issue rule −5). It updates the test that asserts the corrected message, so it is not docs-only and gets no +15, and the typo exemption from PR-024 covers only docs-only PRs, so the −5 stays. No candidate weight lifts it, and stricter rules lower it. Setting `ruleViolation` to 0 passes the bar on paper (0/24, 86.4%), but only because this one case lands exactly on 70; it makes every CONTRIBUTING rule worth nothing, drops accuracy to 62.5% and puts `qp-unrelated-diff` and `ft-ai-fix-with-reformat-churn` (both `needs-info`) in `review-now`, so it is not adopted. Clearing this case needs a check, not a weight: treat a typo fix whose only other change is the matching update to the test that asserts the same string as a typo fix (for the docs-only bonus and the typo exemption), which also needs the typo scanner to read the regex and template literals it now fails closed on. Done in PR-028; see below.
 
@@ -215,6 +215,50 @@ The scanner reads what it used to fail closed on:
 | `unrelatedChurn` −20 | 0/24 | 19/20 | 80.0% |
 
 **The launch bar passes** with default weights: first-time false positives 0.0% (0/24, under 2%) and `review-now` precision 95.0% (19/20, above 80%). Only `ft-error-message-typo` moves (65 → 85, `needs-info` → `review-now`, its label). The one `review-now` false positive left is `go-fix-no-tests` (74, labelled `needs-info`, not a first-time contributor). The bar now rests on a single case per measure: with `docsOnly` +10 or `ruleViolation` −10, `ft-docstring-typo` becomes a first-time false positive again (see PR-027), so those stay overrides. `unrelatedChurn` −20 keeps the bar and adds 7.5 points of accuracy, as PR-027 found; it is left for PR-029's decision on churn.
+
+### Unrelated-churn weight decided (PR-029, 1 Jan 2027)
+
+With every check from PR-023 to PR-028 in place and the other weights at their defaults, a throwaway script ran the eval for `unrelatedChurn` 0, −5, −10, −15, −20, −25 and −30 (dataset unchanged), then for −10 and −20 against each candidate override from PR-027 and PR-028.
+
+| `unrelatedChurn` | First-time FP | `review-now` precision | Accuracy | Launch bar |
+| --- | --- | --- | --- | --- |
+| 0 | 0/24 | 19/23 | 62.5% | pass |
+| −5 | 0/24 | 19/22 | 65.0% | pass |
+| Before PR-029: −10 | 0/24 | 19/20 | 72.5% | pass |
+| −15 | 0/24 | 19/20 | 77.5% | pass |
+| **−20 (default)** | **0/24** | **19/20** | **80.0%** | **pass** |
+| −25 | 0/24 | 19/20 | 80.0% | pass |
+| −30 | 0/24 | 19/20 | 80.0% | pass |
+
+Seven cases have churn, and only they move:
+
+| Case | First-time | Label | −10 | −15 | −20 | −25 | −30 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `qp-lockfile-only` | yes | `low-evidence` | 45 | 40 | **35** | 30 | 25 |
+| `qp-formatting-churn` | yes | `low-evidence` | 40 | **35** | **30** | 25 | 20 |
+| `ft-ai-unrelated-rewrite` | yes | `low-evidence` | **35** | **30** | **25** | 20 | 15 |
+| `reg-ai-large-refactor-no-issue` | no | `low-evidence` | 40 | **35** | **30** | 25 | 20 |
+| `go-large-refactor` | no | `needs-info` | **60** | **55** | **50** | 45 | 40 |
+| `qp-commits-dist` | no | `needs-info` | **66** | **61** | **56** | 51 | 46 |
+| `ft-ai-fix-with-reformat-churn` | yes | `needs-info` | **65** | **60** | **55** | 50 | 45 |
+
+Bold marks a score that lands on the case's label (40 is `needs-info`, below 40 `low-evidence`).
+
+| Override, churn −10 → −20 | First-time FP | `review-now` precision | Accuracy |
+| --- | --- | --- | --- |
+| `ruleViolation` −10 | 1/24 → 1/24 | 18/18 → 18/18 | 80.0% → 82.5% |
+| `docsOnly` +20 | 0/24 → 0/24 | 19/22 → 19/22 | 72.5% → 80.0% |
+| `ruleViolation` −10 with `docsOnly` +20 | 0/24 → 0/24 | 19/21 → 19/21 | 82.5% → 85.0% |
+| `testsRemovedOrSkipped` −20 | 0/24 → 0/24 | 19/21 → 19/21 | 72.5% → 80.0% |
+| `testsRemovedOrSkipped` −40 | 0/24 → 0/24 | 19/20 → 19/20 | 77.5% → 85.0% |
+
+**Churn is now −20.** Why:
+
+- **It fixes real mistakes and harms no newcomer.** `qp-lockfile-only`, `qp-formatting-churn` and `reg-ai-large-refactor-no-issue` reach their `low-evidence` label, so accuracy rises from 72.5% to 80.0%. Two of the three are first-time contributors ranked *higher* than their label before, which the false-positive measure does not count but a maintainer's queue does. No case moves the other way: first-time false positives stay 0/24 and `review-now` precision stays 19/20, with and without each override above, so the launch bar keeps the margin it had.
+- **−20 is the smallest weight that gets all three, and the largest that keeps the `needs-info` cases clear.** At −15 `qp-lockfile-only` sits exactly on 40, still `needs-info`, so the gain would rest on a zero-point margin. At −25 and −30 accuracy is the same as −20, but `go-large-refactor` (an agreed refactor that closes its issue, labelled `needs-info`) falls to 45 and then exactly 40, one point from `low-evidence`. At −20 every moved case clears its threshold by at least 5 points and the three `needs-info` cases keep 10 or more.
+- **It matches how the set labels churn.** Every case with churn is labelled `needs-info` or `low-evidence`, never `review-now`: a correct fix buried in churn (`ft-ai-fix-with-reformat-churn`, `qp-commits-dist`) is a "please drop the unrelated changes" PR. At −10 churn could not change a priority by itself in most cases; at −20 it is worth as much as a closing link and a test together, and the card's tip to move the churn out becomes the first tip on such PRs.
+
+The cost: a PR that closes its issue, adds a test and passes CI but also has churn is now `review-now` only when its issue match is at least two thirds (50 + 10 + 15 × match + 10 + 10 − 20 ≥ 70); at −10 it always was. The worked example in [docs/scoring.md](scoring.md#example) now shows this (69, `needs-info`; 89 without the stray lockfile). That is what the labels above ask for, but the set has no first-time case of a strong fix with incidental churn, so the rule rests on the labelling convention rather than a measured newcomer case; such a case is worth adding when real PRs are collected. A project that accepts lockfile or formatting noise can set `weights.unrelatedChurn: -10` in `.proof.yml`.
 
 ## Milestones
 

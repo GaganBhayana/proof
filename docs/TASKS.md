@@ -268,7 +268,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: a test fails when a check name, weight or policy key is missing from the pages or a documented default differs from `DEFAULT_POLICY`; relative links resolve.
 
 ### PR-029 Decide the unrelated-churn weight
-- Status: todo
+- Status: review
 - Size: S
 - Depends on: PR-027, PR-028
 - Goal: PLAN's re-tune notes that `unrelatedChurn` −20 adds accuracy without moving either launch-bar measure and "is worth its own decision". Re-run the sweep with the current checks, pick the default, and record the before/after table and the reason in `docs/PLAN.md` and its scoring model.
