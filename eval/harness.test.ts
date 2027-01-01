@@ -393,6 +393,9 @@ describe('dataset', () => {
       assert.equal(priority, 'needs-info', id);
       assert.ok(score >= DEFAULT_POLICY.thresholds['needs-info'] + 10, id);
     }
+    // Case by case, not only in total: the three churn-only PRs are the only ones whose priority moves.
+    const moved = parsed.cases.filter((c) => triage(c, earlier).priority !== triage(c).priority).map((c) => c.id);
+    assert.deepEqual(moved, ['qp-lockfile-only', 'qp-formatting-churn', 'reg-ai-large-refactor-no-issue']);
     const before = evaluate(predict(parsed.cases, earlier));
     const after = evaluate(predict(parsed.cases));
     assert.deepEqual(after.firstTime.ids, []);
