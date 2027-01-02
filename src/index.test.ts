@@ -39,7 +39,7 @@ test('exports the GitHub collectors and actions', () => {
   assert.equal(typeof createGitHubActions, 'function');
   assert.equal(typeof readPolicyFile, 'function');
   assert.equal(POLICY_PATH, '.proof.yml');
-  assert.deepEqual(ACTION_NAMES, ['card', 'labels', 'check-run']);
+  assert.deepEqual(ACTION_NAMES, ['card', 'labels', 'check-run', 'auto-close']);
 });
 
 test('exports the recheck command parser', () => {

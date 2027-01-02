@@ -44,11 +44,19 @@ describe('createGitHubCollectors', () => {
     assert.match(result.error, /^UPSTREAM: GET .* returned 503$/);
   });
 
-  it('logs truncated parts', async () => {
+  it('logs truncated parts and marks the snapshot with them', async () => {
     const { lines, collectors } = setup({ '/repos/acme/widgets/pulls/42': jsonResponse(200, { ...pullPayload(), changed_files: 4000 }) });
-    assert.ok((await collectors.pr()).ok);
+    const pr = await collectors.pr();
+    assert.ok(pr.ok);
+    assert.deepEqual(pr.value.truncated, ['files']);
     const warning = lines.map((line) => JSON.parse(line)).find((entry) => entry.level === 'warn');
     assert.deepEqual(warning?.truncated, ['files']);
+  });
+
+  it('leaves truncated out of a complete snapshot', async () => {
+    const pr = await setup().collectors.pr();
+    assert.ok(pr.ok);
+    assert.equal('truncated' in pr.value, false);
   });
 
   it('uses the given policy reader, and no policy file by default', async () => {

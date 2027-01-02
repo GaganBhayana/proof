@@ -92,8 +92,6 @@ changes the score. See [AI change summary](github-action.md#ai-change-summary-op
 
 - **Before/after reproduction** (running the repro from the linked issue on the base and head
   commits): **Planned (PR-018)**. The `reproduce` check gives no result yet, even when turned on.
-- **Auto-close of low-evidence PRs**: **Planned (PR-031)**, and off unless a repository turns it on
-  and confirms it.
 - **A public GitHub App** to install instead of the workflow, and a demo repository with one PR per
   priority: **Planned** ([launch checklist](PLAN.md#launch-checklist),
   [demo repository plan](PLAN.md#demo-repository-plan)).

@@ -94,7 +94,7 @@ It never changes the score or the priority. Leave the `llm-*` inputs out and PRo
 
 The step fails (exit code 1, an `::error::` line in the log) when the token is missing, the event
 file is invalid, a collector or the `.proof.yml` fails, or posting the card, labels or check run
-fails. Error lines hold only PRoof's own words, never text from the PR or API responses.
+fails, or an [auto-close](policy.md#autoclose) the repository turned on fails. Error lines hold only PRoof's own words, never text from the PR or API responses.
 
 ## Requirements
 

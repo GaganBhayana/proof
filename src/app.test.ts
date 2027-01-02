@@ -74,7 +74,7 @@ describe('createProofApp', () => {
     assert.equal(app.handled[0]?.status, 'triaged');
     const run = app.handled[0]?.status === 'triaged' ? app.handled[0].result : undefined;
     assert.ok(run?.status === 'done');
-    assert.deepEqual(run.actions.map((a) => a.ok), [true, true, true]);
+    assert.deepEqual(run.actions.map((a) => a.ok), [true, true, true, true]);
     assert.deepEqual(app.tokenFor, [77]);
     assert.ok(app.http.requests.every((r) => r.headers?.['authorization'] === 'Bearer installation-token-77'));
     assert.ok(app.http.requests.some((r) => r.method === 'POST' && new URL(r.url).pathname === `${ISSUE}/comments`), 'the card is posted');

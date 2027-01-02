@@ -1,6 +1,6 @@
 import { err, ok } from 'forge-core';
 import type { StepResult } from '../pipeline.ts';
-import type { PrSnapshot } from '../types.ts';
+import type { PrSnapshot, TruncatedPart } from '../types.ts';
 import { describeError, PER_PAGE, repoPath, type GitHubReader, type ListedPages } from './github.ts';
 import { MAX_CHECKS, MAX_COMMITS, MAX_FILES, mapPullRequest, type RepoRef } from './map.ts';
 
@@ -13,8 +13,7 @@ export const CHECK_RUN_PAGES = Math.ceil(MAX_CHECKS / PER_PAGE);
 /** Pages of the combined commit status read for the head commit. */
 export const STATUS_PAGES = 3;
 
-/** A part of the PR that had more items than were read. */
-export type TruncatedPart = 'files' | 'commits' | 'checks';
+export type { TruncatedPart } from '../types.ts';
 
 /** A PR snapshot and how complete it is. */
 export interface PullCollection {
