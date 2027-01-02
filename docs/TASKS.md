@@ -275,7 +275,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: `npm run eval` output in the PR body; a test pins the chosen default; first-time false positives do not rise.
 
 ### PR-031 Optional auto-close of low-evidence PRs
-- Status: review (PR #44)
+- Status: done (PR #44)
 - Size: M
 - Depends on: PR-014
 - Goal: implement PLAN requirement 11, which the policy already parses: a pure plan in `src/act/plan.ts` and an action that closes a PR with a short explanation only when `autoClose.enabled` and `autoClose.confirm` are both true, the priority is `low-evidence` and the author is external. A PR reopened by someone is not closed again, and a triage with a failed or truncated collector never closes. It stays off by default.
