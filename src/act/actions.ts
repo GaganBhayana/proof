@@ -40,7 +40,8 @@ export const EVENT_PAGES = 3;
  *   PRoof labels are removed, so a failure part way never leaves the PR without a priority;
  * - `check-run` creates the neutral check run from the PR-014a plan (unless `checkRun` is false);
  * - `auto-close` closes a `low-evidence` PR by an external author with a short comment, only when
- *   the policy sets `autoClose.enabled` and `autoClose.confirm` (see `planAutoClose`). With
+ *   the policy sets `autoClose.enabled` and `autoClose.confirm` (see `planAutoClose`) and this
+ *   run's card is on the PR (so a failed `card` action never leads to a close). With
  *   auto-close off it sends no request. Otherwise it reads the PR's issue events and comments
  *   first; it posts the comment (once, by {@link CLOSE_MARKER}) and closes only when the comment
  *   is on the PR, so a PR is never closed without its explanation.
@@ -108,7 +109,7 @@ async function autoClose(deps: CloseDeps, report: TriageReport): Promise<StepRes
   if (skip === 'off') return ok(undefined);
   if (skip !== undefined) return skipped(deps.log, report, skip);
   const pr = target(report);
-  const history = await readCloseHistory(deps, pr);
+  const history = await readCloseHistory(deps, report);
   if (!history.ok) return history;
   const plan = planAutoClose(report, history.value);
   if (!plan.close) return skipped(deps.log, report, plan.reason);
@@ -127,8 +128,13 @@ function skipped(log: Logger | undefined, report: TriageReport, reason: string):
   return ok(undefined);
 }
 
-/** Reads the PR's issue events (up to {@link EVENT_PAGES} pages) and its comments into a {@link CloseHistory}. */
-async function readCloseHistory(deps: CloseDeps, pr: PullRef): Promise<StepResult<CloseHistory>> {
+/**
+ * Reads the PR's issue events (up to {@link EVENT_PAGES} pages) and its comments into a {@link CloseHistory}.
+ * The card counts only when its body is this report's card, as `upsertStickyComment` wrote it, so a
+ * failed card action earlier in the run (a stale card or none) never leads to a close.
+ */
+async function readCloseHistory(deps: CloseDeps, report: TriageReport): Promise<StepResult<CloseHistory>> {
+  const pr = target(report);
   const path = repoPath(pr, 'issues', pr.number, 'events');
   if (path === undefined) return err('INVALID_INPUT: the owner or repository is not a valid GitHub name');
   const listed = await deps.reader.list(path, EVENT_PAGES);
@@ -143,6 +149,7 @@ async function readCloseHistory(deps: CloseDeps, pr: PullRef): Promise<StepResul
     reopened: events.includes('reopened'),
     closed: last === 'closed',
     commented: comments.value.some((c) => isSticky(c, CLOSE_MARKER, deps.botLogin)),
+    carded: comments.value.some((c) => isSticky(c, CARD_MARKER, deps.botLogin) && sameText(c.body ?? '', cardBody(report.card))),
   });
 }
 
@@ -158,4 +165,14 @@ function eventNames(pages: readonly unknown[]): string[] | undefined {
     }
   }
   return names;
+}
+
+/** The card's body as `upsertStickyComment` sends it: with {@link CARD_MARKER} as its first line. */
+function cardBody(card: string): string {
+  return card.split('\n', 1)[0]?.trimEnd() === CARD_MARKER ? card : `${CARD_MARKER}\n${card}`;
+}
+
+/** Equal texts, ignoring CRLF versus LF as `upsertStickyComment` does. */
+function sameText(a: string, b: string): boolean {
+  return a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n');
 }

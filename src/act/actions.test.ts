@@ -110,8 +110,9 @@ function report(repo: FakeRepo, priority: Priority, value: number, pr: Partial<P
 
 const AUTO_CLOSE: Policy = { ...DEFAULT_POLICY, autoClose: { enabled: true, confirm: true } };
 
-/** Runs only the auto-close action on a report. */
-async function closeOnly(repo: FakeRepo, triaged: TriageReport, overrides: Partial<GitHubActionOptions> = {}) {
+/** Runs only the auto-close action on a report, with the report's card already on the PR as the card action leaves it. */
+async function closeOnly(repo: FakeRepo, triaged: TriageReport, overrides: Partial<GitHubActionOptions> = {}, options_: { card?: boolean } = {}) {
+  if (options_.card !== false && !repo.comments.some((c) => c.body === triaged.card)) repo.comments.push({ id: 999, body: triaged.card, user: { login: BOT, type: 'Bot' } });
   const action = createGitHubActions(options(repo, overrides)).find((a) => a.name === 'auto-close');
   assert.ok(action !== undefined);
   return action.run(triaged);
@@ -303,6 +304,39 @@ describe('auto-close action', () => {
     assert.deepEqual(repo.writes, [`POST ${ISSUE}/comments`, `POST ${ISSUE}/labels`, 'POST /repos/acme/widgets/check-runs', `POST ${ISSUE}/comments`, 'PATCH /repos/acme/widgets/pulls/42']);
     assert.ok(repo.comments[0]?.body.startsWith(CARD_MARKER));
     assert.ok(repo.comments[1]?.body.startsWith(CLOSE_MARKER));
+  });
+
+  it('does not close when the card action failed earlier in the run', async () => {
+    const repo = new FakeRepo();
+    repo.fail.set(`POST ${ISSUE}/comments`, jsonResponse(502, { message: 'Bad Gateway' }));
+    const lines: string[] = [];
+    const outcomes = await run(repo, report(repo, 'low-evidence', 20, {}, AUTO_CLOSE), { log: createLogger({ sink: (line) => lines.push(line) }) });
+    assert.deepEqual(outcomes.map((o) => [o.name, o.result.ok]), [['card', false], ['labels', true], ['check-run', true], ['auto-close', true]]);
+    assert.equal(repo.state, 'open');
+    assert.ok(!repo.writes.some((w) => w.startsWith('PATCH')));
+    const entry = lines.map((line) => JSON.parse(line)).find((e) => e.msg === 'auto-close');
+    assert.deepEqual([entry?.action, entry?.reason], ['skipped', 'no-card']);
+  });
+
+  it('does not close when the card on the PR is an older one, or pasted by someone else', async () => {
+    for (const card of [
+      { id: 5, body: `${CARD_MARKER}\nan older card`, user: { login: BOT, type: 'Bot' } },
+      { id: 6, body: report(new FakeRepo(), 'low-evidence', 20, {}, AUTO_CLOSE).card, user: { login: 'octo-contributor', type: 'User' } },
+    ]) {
+      const repo = new FakeRepo();
+      repo.comments.push(card);
+      assert.ok((await closeOnly(repo, report(repo, 'low-evidence', 20, {}, AUTO_CLOSE), {}, { card: false })).ok);
+      assert.equal(repo.state, 'open');
+      assert.deepEqual(repo.writes, []);
+    }
+  });
+
+  it('accepts its card with CRLF line endings, as GitHub may return it', async () => {
+    const repo = new FakeRepo();
+    const triaged = report(repo, 'low-evidence', 20, {}, AUTO_CLOSE);
+    repo.comments.push({ id: 7, body: triaged.card.replace(/\n/g, '\r\n'), user: { login: 'Proof[bot]', type: 'Bot' } });
+    assert.ok((await closeOnly(repo, triaged, {}, { card: false })).ok);
+    assert.equal(repo.state, 'closed');
   });
 
   it('does not close a PR someone reopened, and posts nothing', async () => {

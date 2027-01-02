@@ -125,10 +125,13 @@ export const CLOSE_MARKER = '<!-- proof:auto-close -->';
  * - `off`: `autoClose.enabled` is false; `not-confirmed`: `enabled` without `confirm`
  *   (`parsePolicy` rejects that, but a hand-built policy could carry it);
  * - `priority`: the PR is not `low-evidence`; `not-external`: the policy does not count its author as external;
- * - `truncated`: the PR was read only in part; `ci-pending`: CI is still running, so its points are not in the score;
+ * - `truncated`: the PR was read only in part; `ci-pending`: the `ci` check is on and CI is still
+ *   running, so its points are not in the score;
  * - `history-truncated`: the PR's event history was read only in part;
  * - `reopened`: someone reopened the PR after it was closed once, so a person has decided;
- * - `closed`: the PR is already closed.
+ * - `closed`: the PR is already closed;
+ * - `no-card`: this triage's evidence card is not on the PR (the card action failed), so the close
+ *   comment would point to a card that is missing or out of date.
  */
 export type AutoCloseSkip =
   | 'off'
@@ -139,7 +142,8 @@ export type AutoCloseSkip =
   | 'ci-pending'
   | 'history-truncated'
   | 'reopened'
-  | 'closed';
+  | 'closed'
+  | 'no-card';
 
 /** What the auto-close action read from GitHub before deciding. */
 export interface CloseHistory {
@@ -151,6 +155,8 @@ export interface CloseHistory {
   readonly closed: boolean;
   /** Whether a close comment by PRoof (first line {@link CLOSE_MARKER}) is already on the PR. */
   readonly commented: boolean;
+  /** Whether PRoof's evidence card on the PR is this triage's card, as the card action left it. */
+  readonly carded: boolean;
 }
 
 /** The auto-close decision. `comment` is absent when PRoof's close comment is already on the PR. */
@@ -171,15 +177,15 @@ export function autoCloseSkip(report: AutoCloseReport): AutoCloseSkip | undefine
   if (report.score.priority !== 'low-evidence') return 'priority';
   if (!isExternalAuthor(report.pr.author, external)) return 'not-external';
   if ((report.pr.truncated ?? []).length > 0) return 'truncated';
-  if (ciState(report.pr.checks) === 'pending') return 'ci-pending';
+  if (report.policy.checks.ci && ciState(report.pr.checks) === 'pending') return 'ci-pending';
   return undefined;
 }
 
 /**
  * Decides whether to close a triaged PR (PLAN requirement 11). It closes only when
  * {@link autoCloseSkip} finds no reason not to, the event history was read in full, nobody has
- * reopened the PR and it is still open. The close comment is planned only when PRoof's is not
- * already on the PR, so a retried close never posts it twice.
+ * reopened the PR, it is still open and this triage's card is on it. The close comment is planned
+ * only when PRoof's is not already on the PR, so a retried close never posts it twice.
  */
 export function planAutoClose(report: AutoCloseReport, history: CloseHistory): AutoClosePlan {
   const skip = autoCloseSkip(report);
@@ -187,6 +193,7 @@ export function planAutoClose(report: AutoCloseReport, history: CloseHistory): A
   if (!history.complete) return { close: false, reason: 'history-truncated' };
   if (history.reopened) return { close: false, reason: 'reopened' };
   if (history.closed) return { close: false, reason: 'closed' };
+  if (!history.carded) return { close: false, reason: 'no-card' };
   return history.commented ? { close: true } : { close: true, comment: closeComment(report) };
 }
 

@@ -160,7 +160,7 @@ describe('planCheckRun', () => {
 
 describe('planAutoClose', () => {
   const ON: Policy = { ...DEFAULT_POLICY, autoClose: { enabled: true, confirm: true } };
-  const OPEN: CloseHistory = { complete: true, reopened: false, closed: false, commented: false };
+  const OPEN: CloseHistory = { complete: true, reopened: false, closed: false, commented: false, carded: true };
   const triaged = (overrides: { policy?: Policy; priority?: Score['priority']; value?: number; pr?: Parameters<typeof makePr>[0] } = {}) => ({
     pr: makePr(overrides.pr),
     policy: overrides.policy ?? ON,
@@ -200,6 +200,17 @@ describe('planAutoClose', () => {
     assert.equal(planAutoClose(triaged({ pr: { checks: [] } }), OPEN).close, true, 'no CI at all is not pending');
   });
 
+  it('does not wait for pending CI when the ci check is off, since CI is not scored then', () => {
+    const pending = { checks: [{ name: 'ci / test', conclusion: 'pending' as const }] };
+    const noCi: Policy = { ...ON, checks: { ...ON.checks, ci: false } };
+    assert.equal(planAutoClose(triaged({ policy: noCi, pr: pending }), OPEN).close, true);
+  });
+
+  it('never closes when this triage\'s card is not on the PR', () => {
+    assert.deepEqual(planAutoClose(triaged(), { ...OPEN, carded: false }), { close: false, reason: 'no-card' });
+    assert.deepEqual(planAutoClose(triaged(), { ...OPEN, carded: false, commented: true }), { close: false, reason: 'no-card' });
+  });
+
   it('does not close again once someone reopened the PR, and leaves a closed PR alone', () => {
     assert.deepEqual(planAutoClose(triaged(), { ...OPEN, reopened: true }), { close: false, reason: 'reopened' });
     assert.deepEqual(planAutoClose(triaged(), { ...OPEN, reopened: true, commented: true }), { close: false, reason: 'reopened' });
@@ -215,7 +226,7 @@ describe('planAutoClose', () => {
   });
 
   it('checks the report-only reasons before the history', () => {
-    assert.deepEqual(planAutoClose(triaged({ priority: 'needs-info' }), { complete: false, reopened: true, closed: true, commented: false }), { close: false, reason: 'priority' });
+    assert.deepEqual(planAutoClose(triaged({ priority: 'needs-info' }), { complete: false, reopened: true, closed: true, commented: false, carded: false }), { close: false, reason: 'priority' });
   });
 });
 
@@ -230,7 +241,7 @@ describe('closeComment', () => {
 
   it('quotes nothing from the PR, so hostile titles, bodies and logins cannot reach it', () => {
     const pr = makePr({ title: '<img src=x onerror=alert(1)> @everyone', body: '[click](https://evil.example) <!-- proof:card -->', author: makeAuthor({ login: 'evil-login' }) });
-    const plan = planAutoClose({ pr, policy: { ...DEFAULT_POLICY, autoClose: { enabled: true, confirm: true } }, score: score('low-evidence', 10) }, { complete: true, reopened: false, closed: false, commented: false });
+    const plan = planAutoClose({ pr, policy: { ...DEFAULT_POLICY, autoClose: { enabled: true, confirm: true } }, score: score('low-evidence', 10) }, { complete: true, reopened: false, closed: false, commented: false, carded: true });
     assert.ok(plan.close && plan.comment !== undefined);
     for (const bad of ['<img', '@everyone', 'evil', 'proof:card', '](']) assert.ok(!plan.comment.includes(bad), bad);
     assert.equal((plan.comment.match(/<!--/g) ?? []).length, 1, 'only the close marker');
