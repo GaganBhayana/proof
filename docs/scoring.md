@@ -22,8 +22,9 @@ A repository can change every weight, the thresholds and which checks run in `.p
 - **The AI summary never changes the score.** The `summary` check adds an informational card section
   written by a model; it has no points and no tip.
 - **A low score is not a verdict on the author.** The `low-evidence` card says that PRoof found
-  little evidence yet and lists what would help. PRoof does not close PRs: auto-close is
-  **Planned (PR-031)** and stays off unless a repository turns it on and confirms it.
+  little evidence yet and lists what would help. PRoof does not close PRs unless a repository turns
+  auto-close on and confirms it (see [`autoClose`](policy.md#autoclose)), and even then never
+  one that someone has reopened.
 
 ## How a score is built
 

@@ -129,11 +129,29 @@ no card, labels or check run. A bot is skipped first unless `includeBots` is tru
 
 ## autoClose
 
-**Planned (PR-031).** The options are parsed and validated today, but nothing closes a PR yet.
 Auto-close is off unless both options are true: `enabled: true` without `confirm: true` is an error,
 so closing PRs is never turned on by accident.
 
 | Key | Default | Allowed values | What it does |
 | --- | --- | --- | --- |
-| `autoClose.enabled` | `false` | `true` or `false` | Close `low-evidence` PRs by external authors, with a short explanation (once PR-031 lands). |
+| `autoClose.enabled` | `false` | `true` or `false` | Close `low-evidence` PRs by external authors, with a short explanation. |
 | `autoClose.confirm` | `false` | `true` or `false` | Must also be `true` when `enabled` is. |
+
+When both are on, PRoof closes a PR after posting its card, labels and check run, and only when
+all of these hold:
+
+- the priority is `low-evidence` and the author counts as [`external`](#external);
+- the PR was read in full: a PR with more files, commits or checks than PRoof reads is never closed;
+- no CI check on the head commit is still running, since pending CI adds no points yet;
+- the PR's event history (up to 300 events) was read in full, nobody has ever reopened the PR, and
+  it is not already closed. Once someone reopens a PR, PRoof never closes it again.
+
+Before closing, PRoof posts one short comment: the score, the `needs-info` threshold it fell below,
+that the evidence card lists what would help, and that a maintainer can reopen the PR. It quotes
+nothing from the PR. The comment is posted once: if the close itself fails, a later run closes
+without a second comment, and if the comment cannot be posted the PR stays open. The close is
+retried only after a rate limit.
+
+PRoof triages on `opened`, `synchronize`, `reopened` and `edited` and on `/proof recheck`, not when
+CI finishes. A PR whose CI is still running when it opens is therefore closed, if at all, on a
+later push, edit or recheck.
