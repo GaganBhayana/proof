@@ -142,9 +142,12 @@ all of these hold:
 
 - the priority is `low-evidence` and the author counts as [`external`](#external);
 - the PR was read in full: a PR with more files, commits or checks than PRoof reads is never closed;
-- no CI check on the head commit is still running, since pending CI adds no points yet;
+- with the `ci` check on, no CI check on the head commit is still running, since pending CI adds no
+  points yet;
 - the PR's event history (up to 300 events) was read in full, nobody has ever reopened the PR, and
-  it is not already closed. Once someone reopens a PR, PRoof never closes it again.
+  it is not already closed. Once someone reopens a PR, PRoof never closes it again;
+- this run's evidence card is on the PR: if posting the card failed, the PR stays open, since the
+  close comment points to the card.
 
 Before closing, PRoof posts one short comment: the score, the `needs-info` threshold it fell below,
 that the evidence card lists what would help, and that a maintainer can reopen the PR. It quotes
@@ -153,5 +156,9 @@ without a second comment, and if the comment cannot be posted the PR stays open.
 retried only after a rate limit.
 
 PRoof triages on `opened`, `synchronize`, `reopened` and `edited` and on `/proof recheck`, not when
-CI finishes. A PR whose CI is still running when it opens is therefore closed, if at all, on a
-later push, edit or recheck.
+CI finishes. A PR whose CI is still running is therefore closed, if at all, on a later run.
+
+In the [GitHub Action](github-action.md), a `pull_request` or `pull_request_target` run counts its
+own PRoof job, which is still running on the head commit, as pending CI. With the `ci` check on,
+auto-close there acts only on a `/proof recheck` (whose run is not on the PR's head commit).
+**Planned (PR-031a):** leaving PRoof's own job out of the CI state.

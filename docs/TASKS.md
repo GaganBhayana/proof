@@ -281,6 +281,13 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Goal: implement PLAN requirement 11, which the policy already parses: a pure plan in `src/act/plan.ts` and an action that closes a PR with a short explanation only when `autoClose.enabled` and `autoClose.confirm` are both true, the priority is `low-evidence` and the author is external. A PR reopened by someone is not closed again, and a triage with a failed or truncated collector never closes. It stays off by default.
 - Acceptance: tests for off by default, `enabled` without `confirm`, each priority, a reopened PR, incomplete data, the close being retried only after a rate limit, and the comment not being posted twice.
 
+### PR-031a Auto-close waits for real CI, not PRoof's own job
+- Status: todo
+- Size: S
+- Depends on: PR-031
+- Goal: in the GitHub Action, a `pull_request` run sees its own PRoof job (in progress on the head commit) as pending CI, so with the `ci` check on auto-close only acts on `/proof recheck`, and the `ci` check never passes on those runs. Leave the running job's own check run out of the CI state (for example by matching its `details_url` to `GITHUB_RUN_ID` and the job, without dropping other jobs of the same workflow run). Also decide what auto-close does when the head commit has no check at all yet: at `opened` a repository's CI may not have registered its checks, so a PR could be closed before its CI is counted.
+- Acceptance: tests for the Action's own job left out, another job of the same run kept, a check from another run kept, and the chosen behaviour for a head commit with no checks; the Planned (PR-031a) note in `docs/policy.md` removed.
+
 ## M3 After launch (Feb–Mar 2027)
 
 ### PR-022 Provenance signals from commit trailers

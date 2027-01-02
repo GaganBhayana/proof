@@ -21,7 +21,8 @@ One that deletes failing tests or rewrites unrelated code loses points for that,
 Not unless the repository asks for it. By default PRoof posts a card, a label and a neutral check
 run, and never closes a PR. A repository can set both `autoClose.enabled` and `autoClose.confirm`
 to `true`; then a `low-evidence` PR by an external author is closed with a short comment that says
-why, but only when PRoof read the whole PR, CI has finished and nobody has reopened the PR before.
+why, but only when PRoof read the whole PR, CI has finished, the card is posted and nobody has
+reopened the PR before.
 A maintainer can reopen it, and PRoof will not close it again (see [`autoClose`](policy.md#autoclose)).
 
 ## Does PRoof treat first-time contributors differently?
