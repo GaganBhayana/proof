@@ -115,3 +115,36 @@ describe('createGitHubWriter.createCheckRun', () => {
     assert.doesNotMatch(created.error.message, /ignore/);
   });
 });
+
+describe('createGitHubWriter.closePullRequest', () => {
+  it('sends state closed to the pull request', async () => {
+    const { http, writer: w } = writer({ 'PATCH /repos/acme/widgets/pulls/42': jsonResponse(200, { number: 42, state: 'closed' }) });
+    assert.deepEqual(await w.closePullRequest(PR), { ok: true, value: undefined });
+    assert.equal(http.requests.length, 1);
+    assert.deepEqual(JSON.parse(http.requests[0]?.body ?? '{}'), { state: 'closed' });
+  });
+
+  it('does not retry a 5xx, and fails on a body that is not JSON or shows the PR open', async () => {
+    const failing = writer({ 'PATCH /repos/acme/widgets/pulls/42': jsonResponse(503, { message: 'unavailable' }) });
+    const result = await failing.writer.closePullRequest(PR);
+    assert.ok(!result.ok);
+    assert.equal(result.error.code, 'UPSTREAM');
+    assert.equal(failing.http.requests.length, 1);
+    for (const body of ['not json', JSON.stringify({ state: 'open' }), 'null']) {
+      const { writer: w } = writer({ 'PATCH /repos/acme/widgets/pulls/42': () => ({ status: 200, headers: {}, body }) });
+      const closed = await w.closePullRequest(PR);
+      assert.ok(!closed.ok, body);
+      assert.doesNotMatch(closed.error.message, /not json/);
+    }
+  });
+
+  it('refuses an invalid repository or number without a request', async () => {
+    const { http, writer: w } = writer({});
+    for (const pr of [{ ...PR, owner: '..' }, { ...PR, number: 0 }, { ...PR, number: 1.5 }]) {
+      const result = await w.closePullRequest(pr);
+      assert.ok(!result.ok);
+      assert.equal(result.error.code, 'INVALID_INPUT');
+    }
+    assert.equal(http.requests.length, 0);
+  });
+});

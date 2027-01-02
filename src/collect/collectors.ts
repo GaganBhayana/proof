@@ -25,7 +25,8 @@ export interface GitHubCollectorOptions {
 
 /**
  * The pipeline's {@link Collectors} over the GitHub REST API. The PR is read once and shared:
- * the rule sources and `.proof.yml` are read at its base commit.
+ * the rule sources and `.proof.yml` are read at its base commit. A PR read in part carries
+ * the parts in `truncated`, so an action can tell (auto-close never acts on one).
  */
 export function createGitHubCollectors(options: GitHubCollectorOptions): Collectors {
   const { reader, repo, number, log } = options;
@@ -38,7 +39,9 @@ export function createGitHubCollectors(options: GitHubCollectorOptions): Collect
   return {
     async pr() {
       const read = await readPull();
-      return read.ok ? ok(read.value.snapshot) : read;
+      if (!read.ok) return read;
+      const { snapshot, truncated } = read.value;
+      return ok(truncated.length > 0 ? { ...snapshot, truncated } : snapshot);
     },
     policy:
       options.policy ??

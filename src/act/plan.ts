@@ -1,7 +1,8 @@
 import { err, ok } from 'forge-core';
-import { CARD_MARKER, cardHeadline } from '../card.ts';
+import { CARD_MARKER, cardHeadline, SCORING_DOC_URL } from '../card.ts';
 import type { StepResult, TriageReport } from '../pipeline.ts';
-import { DEFAULT_POLICY, PRIORITIES, type Policy, type Priority } from '../policy.ts';
+import { DEFAULT_POLICY, isExternalAuthor, PRIORITIES, type Policy, type Priority } from '../policy.ts';
+import { ciState } from '../score.ts';
 
 /** Name of the check run PRoof creates on the head commit. */
 export const CHECK_RUN_NAME = 'PRoof';
@@ -114,4 +115,103 @@ function fitSummary(text: string): string {
   }
   const kept = lines.slice(0, keep).join('\n').trimEnd();
   return kept === '' ? CUT_NOTE.trimStart() : kept + CLOSE_DETAILS.repeat(keepOpen) + CUT_NOTE;
+}
+
+/** Hidden first line of the comment PRoof posts when it closes a PR; it marks the comment as PRoof's. */
+export const CLOSE_MARKER = '<!-- proof:auto-close -->';
+
+/**
+ * Why {@link planAutoClose} leaves a PR open:
+ * - `off`: `autoClose.enabled` is false; `not-confirmed`: `enabled` without `confirm`
+ *   (`parsePolicy` rejects that, but a hand-built policy could carry it);
+ * - `priority`: the PR is not `low-evidence`; `not-external`: the policy does not count its author as external;
+ * - `truncated`: the PR was read only in part; `ci-pending`: CI is still running, so its points are not in the score;
+ * - `history-truncated`: the PR's event history was read only in part;
+ * - `reopened`: someone reopened the PR after it was closed once, so a person has decided;
+ * - `closed`: the PR is already closed.
+ */
+export type AutoCloseSkip =
+  | 'off'
+  | 'not-confirmed'
+  | 'priority'
+  | 'not-external'
+  | 'truncated'
+  | 'ci-pending'
+  | 'history-truncated'
+  | 'reopened'
+  | 'closed';
+
+/** What the auto-close action read from GitHub before deciding. */
+export interface CloseHistory {
+  /** Whether every page of the PR's issue events was read. */
+  readonly complete: boolean;
+  /** Whether the events hold a `reopened` event, by anyone. */
+  readonly reopened: boolean;
+  /** Whether the PR is closed now: its last `closed` or `reopened` event is `closed`. */
+  readonly closed: boolean;
+  /** Whether a close comment by PRoof (first line {@link CLOSE_MARKER}) is already on the PR. */
+  readonly commented: boolean;
+}
+
+/** The auto-close decision. `comment` is absent when PRoof's close comment is already on the PR. */
+export type AutoClosePlan = { readonly close: false; readonly reason: AutoCloseSkip } | { readonly close: true; readonly comment?: string };
+
+/** The parts of a report auto-close reads. */
+export type AutoCloseReport = Pick<TriageReport, 'pr' | 'policy' | 'score'>;
+
+/**
+ * The reasons to leave a PR open that need nothing but the report, or `undefined` when only the
+ * PR's history (see {@link planAutoClose}) can still stop the close. The auto-close action calls
+ * this first, so a repository with auto-close off makes no extra request.
+ */
+export function autoCloseSkip(report: AutoCloseReport): AutoCloseSkip | undefined {
+  const { autoClose, external } = report.policy;
+  if (autoClose.enabled !== true) return 'off';
+  if (autoClose.confirm !== true) return 'not-confirmed';
+  if (report.score.priority !== 'low-evidence') return 'priority';
+  if (!isExternalAuthor(report.pr.author, external)) return 'not-external';
+  if ((report.pr.truncated ?? []).length > 0) return 'truncated';
+  if (ciState(report.pr.checks) === 'pending') return 'ci-pending';
+  return undefined;
+}
+
+/**
+ * Decides whether to close a triaged PR (PLAN requirement 11). It closes only when
+ * {@link autoCloseSkip} finds no reason not to, the event history was read in full, nobody has
+ * reopened the PR and it is still open. The close comment is planned only when PRoof's is not
+ * already on the PR, so a retried close never posts it twice.
+ */
+export function planAutoClose(report: AutoCloseReport, history: CloseHistory): AutoClosePlan {
+  const skip = autoCloseSkip(report);
+  if (skip !== undefined) return { close: false, reason: skip };
+  if (!history.complete) return { close: false, reason: 'history-truncated' };
+  if (history.reopened) return { close: false, reason: 'reopened' };
+  if (history.closed) return { close: false, reason: 'closed' };
+  return history.commented ? { close: true } : { close: true, comment: closeComment(report) };
+}
+
+/**
+ * The comment posted before PRoof closes a PR. It is built only from PRoof's own numbers and
+ * fixed text, never from the PR's title, body, files or the author's login, so untrusted text
+ * cannot reach it.
+ */
+export function closeComment(report: Pick<TriageReport, 'policy' | 'score'>): string {
+  const floor = report.policy.thresholds['needs-info'];
+  return [
+    CLOSE_MARKER,
+    '**PRoof closed this pull request automatically.**',
+    '',
+    `Its evidence score is ${whole(report.score.score)}/100, below ${whole(floor)}, and this repository has turned on auto-close for`,
+    'pull requests with little evidence. This is not a judgement of you or your idea: the evidence card on this',
+    'pull request lists what would help, such as a linked issue, tests or passing CI.',
+    '',
+    'A maintainer can reopen it, and PRoof will not close it again. If you think this was a mistake, reply here.',
+    '',
+    `_How the score works: ${SCORING_DOC_URL}_`,
+  ].join('\n');
+}
+
+/** A score or threshold as a plain integer, so no other text can come through. */
+function whole(value: number): string {
+  return Number.isFinite(value) ? String(Math.round(value)) : '0';
 }

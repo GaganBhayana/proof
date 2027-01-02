@@ -4,9 +4,10 @@ import type { RepoRef } from '../collect/map.ts';
 import type { CheckRunPlan } from './plan.ts';
 
 /**
- * The two writes PRoof needs that forge-core v0.1.0's `GitHubRest` lacks: removing a label and
- * creating a check run. The card and added labels go through forge-core (`upsertStickyComment`,
- * `addLabels`); see `actions.ts`. Requests share the reader's core: headers, error mapping, retry.
+ * The writes PRoof needs that forge-core's `GitHubRest` (as pinned) lacks: removing a label,
+ * creating a check run and closing a pull request. The card, added labels and the close comment go
+ * through forge-core (`upsertStickyComment`, `addLabels`, `createIssueComment`); see `actions.ts`.
+ * Requests share the reader's core: headers, error mapping, retry.
  */
 export interface GitHubWriter {
   /**
@@ -17,6 +18,12 @@ export interface GitHubWriter {
   removeLabel(pr: PullRef, name: string): Promise<Result<void, ForgeError>>;
   /** Creates a check run from a {@link CheckRunPlan} and returns its id. */
   createCheckRun(repo: RepoRef, plan: CheckRunPlan): Promise<Result<{ readonly id: number }, ForgeError>>;
+  /**
+   * Closes a pull request (`PATCH /pulls/{number}` with `state: closed`). Retried only after a
+   * rate limit, which GitHub rejects before acting; a response that does not show the PR closed
+   * is an `UPSTREAM` error.
+   */
+  closePullRequest(pr: PullRef): Promise<Result<void, ForgeError>>;
 }
 
 /** A pull request (or issue) in a repository. */
@@ -26,8 +33,9 @@ export interface PullRef extends RepoRef {
 
 /**
  * Creates a {@link GitHubWriter}. Removing a label is idempotent, so every retryable failure
- * is retried. Creating a check run is retried only after a rate limit, which GitHub rejects
- * before acting, so a timeout or 5xx never leaves two check runs on a commit.
+ * is retried. Creating a check run and closing a PR are retried only after a rate limit, which
+ * GitHub rejects before acting, so a timeout or 5xx never leaves two check runs on a commit and
+ * a close is sent again only by a later triage that decides afresh.
  */
 export function createGitHubWriter(options: GitHubReaderOptions): GitHubWriter {
   const root = new URL(options.baseUrl ?? DEFAULT_BASE_URL).href.replace(/\/+$/, '');
@@ -54,6 +62,14 @@ export function createGitHubWriter(options: GitHubReaderOptions): GitHubWriter {
       if (!sent.ok) return sent;
       return checkRunId(sent.value.body);
     },
+    async closePullRequest(pr) {
+      const path = repoPath(pr, 'pulls', pr.number);
+      if (path === undefined) return err(invalidRepo());
+      if (!Number.isSafeInteger(pr.number) || pr.number < 1) return err(new ForgeError('INVALID_INPUT', 'the pull request number is not a positive integer'));
+      const sent = await send({ method: 'PATCH', url: root + path, body: { state: 'closed' }, shouldRetry: (error) => error.code === 'RATE_LIMITED' });
+      if (!sent.ok) return sent;
+      return stateOf(sent.value.body) === 'closed' ? ok(undefined) : err(new ForgeError('UPSTREAM', 'PATCH pulls: the response does not show the pull request closed'));
+    },
   };
 }
 
@@ -64,6 +80,15 @@ function isDotSegment(name: string): boolean {
 
 function invalidRepo(): ForgeError {
   return new ForgeError('INVALID_INPUT', 'the owner or repository is not a valid GitHub name');
+}
+
+/** The `state` of a pull request response, or `undefined` when the body has none. */
+function stateOf(body: string): unknown {
+  try {
+    return (JSON.parse(body) as { state?: unknown } | null)?.state;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The `id` of a created check run; a response without one is an `UPSTREAM` error that does not echo the body. */

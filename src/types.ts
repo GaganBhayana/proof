@@ -54,6 +54,9 @@ export interface CheckOutcome {
   readonly conclusion: 'success' | 'failure' | 'neutral' | 'cancelled' | 'skipped' | 'timed_out' | 'action_required' | 'pending';
 }
 
+/** A part of the PR that had more items on GitHub than were read. */
+export type TruncatedPart = 'files' | 'commits' | 'checks';
+
 /** Everything PRoof needs to evaluate a PR, gathered before any check runs. */
 export interface PrSnapshot {
   readonly owner: string;
@@ -70,6 +73,11 @@ export interface PrSnapshot {
   readonly checks: readonly CheckOutcome[];
   /** Commit messages on the PR, oldest first. */
   readonly commitMessages: readonly string[];
+  /**
+   * Parts the collector read only in part, because of GitHub's or PRoof's caps. Absent or empty
+   * when the snapshot is complete. A PR read in part is never auto-closed (see `planAutoClose`).
+   */
+  readonly truncated?: readonly TruncatedPart[];
 }
 
 /** An issue linked from the PR. */
